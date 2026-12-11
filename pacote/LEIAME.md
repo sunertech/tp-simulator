@@ -24,8 +24,8 @@ no Terminal, na pasta do zip:
 
     ./tpsimulator
 
-Se a janela não abrir, falta o driver Vulkan da placa de vídeo. No Ubuntu e no Debian:
-`sudo apt install mesa-vulkan-drivers`.
+Não precisa de placa de vídeo dedicada: a que vem no processador basta. Sem nenhuma, como numa
+máquina virtual, o processador desenha a janela.
 
 ## Usar
 
