@@ -25,13 +25,13 @@ use std::time::{Duration, Instant};
 use rune::{App, AppSpec, Tx, WindowOptions, WindowPlacement};
 
 use crate::escpos::Interpretador;
-use crate::impressora::Impressora;
+use crate::impressora::{Aviso, Impressora};
 use crate::modelo::Modelo;
 use crate::preferencias::Preferencias;
 use crate::servidor::{Evento, Servidor};
 
-/// Por quanto tempo a janela avisa que uma gaveta abriu.
-const AVISO_DA_GAVETA: f64 = 4.0;
+/// Por quanto tempo a janela avisa que uma gaveta abriu ou que a impressora bipou.
+const TEMPO_DO_AVISO: f64 = 4.0;
 /// Quanto a janela fica parada antes de gravar o lugar dela: arrastar não grava a cada passo.
 const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
 
@@ -49,6 +49,8 @@ pub struct State {
     pub menu_aberto: bool,
     /// Até quando a janela mostra que a gaveta 1 e a 2 abriram.
     pub gavetas: [Option<f64>; 2],
+    /// Até quando a janela mostra que a impressora bipou.
+    pub bip: Option<f64>,
     pub preferencias: Preferencias,
     /// Quando gravar as preferências que mudaram.
     gravar_em: Option<Instant>,
@@ -69,6 +71,7 @@ impl State {
             aviso: None,
             menu_aberto: false,
             gavetas: [None; 2],
+            bip: None,
             preferencias,
             gravar_em: None,
         }
@@ -156,7 +159,7 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
             _ => s.gravar_preferencias(),
         }
     }
-    mostrar_gavetas(s, agora, tx) || faltam < linhas
+    mostrar_avisos(s, agora, tx) || faltam < linhas
 }
 
 /// A janela mudou de lugar ou de tamanho. Grava quando ela parar.
@@ -175,20 +178,26 @@ fn fechou(s: &mut State, _: &mut Tx) {
     }
 }
 
-/// Avisa que uma gaveta abriu, e tira o aviso depois de um tempo. Devolve se mudou alguma coisa.
-fn mostrar_gavetas(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
+/// Avisa que uma gaveta abriu ou que a impressora bipou, e tira o aviso depois de um tempo.
+/// Devolve se mudou alguma coisa.
+fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     let mut mudou = false;
-    for n in s.impressora.gavetas() {
-        s.gavetas[usize::from(n - 1)] = Some(agora + AVISO_DA_GAVETA);
+    for aviso in s.impressora.avisos() {
+        let ate = match aviso {
+            Aviso::Gaveta(n) => &mut s.gavetas[usize::from(n - 1)],
+            Aviso::Bip => &mut s.bip,
+        };
+        *ate = Some(agora + TEMPO_DO_AVISO);
         mudou = true;
     }
-    for ate in &mut s.gavetas {
+    for ate in s.gavetas.iter_mut().chain([&mut s.bip]) {
         if ate.is_some_and(|ate| ate <= agora) {
             *ate = None;
             mudou = true;
         }
     }
-    if let Some(ate) = s.gavetas.iter().flatten().min_by(|a, b| a.total_cmp(b)) {
+    let proximo = s.gavetas.iter().chain([&s.bip]).flatten();
+    if let Some(ate) = proximo.min_by(|a, b| a.total_cmp(b)) {
         tx.wake_after(Duration::from_secs_f64(ate - agora));
     }
     mudou

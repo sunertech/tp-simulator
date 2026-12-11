@@ -17,6 +17,14 @@ const AVANCO_MAXIMO: usize = 8_000;
 /// Como cada logo tem até 1 MB, isto limita a memória que ocupam.
 const MAXIMO_DE_LOGOS: usize = 64;
 
+/// O que a impressora faz e não sai no papel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Aviso {
+    /// A gaveta 1 ou a 2 abriu.
+    Gaveta(u8),
+    Bip,
+}
+
 pub struct Impressora {
     modelo: &'static Modelo,
     /// O conjunto de comandos em uso.
@@ -34,8 +42,8 @@ pub struct Impressora {
     logos: HashMap<[u8; 2], Imagem>,
     /// O que enviar a quem está imprimindo.
     respostas: Vec<u8>,
-    /// As gavetas que abriram e a janela ainda não mostrou.
-    gavetas: Vec<u8>,
+    /// O que a janela ainda não mostrou.
+    avisos: Vec<Aviso>,
 }
 
 /// O que os comandos mudam. Dura até `ESC @` ou até desligar.
@@ -169,7 +177,7 @@ impl Impressora {
             pendente: Vec::new(),
             logos: HashMap::new(),
             respostas: Vec::new(),
-            gavetas: Vec::new(),
+            avisos: Vec::new(),
         }
     }
 
@@ -215,9 +223,9 @@ impl Impressora {
         std::mem::take(&mut self.respostas)
     }
 
-    /// As gavetas que abriram desde a última vez, 1 ou 2.
-    pub fn gavetas(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.gavetas)
+    /// O que aconteceu desde a última vez, para a janela mostrar.
+    pub fn avisos(&mut self) -> Vec<Aviso> {
+        std::mem::take(&mut self.avisos)
     }
 
     /// Para onde estiver, e esquece o que faltava e a configuração. Liga de novo com o conjunto de
@@ -336,7 +344,8 @@ impl Impressora {
                 self.imprimir_figura(figura, codigo.modulo, altura);
             }
             Comando::Responder(bytes) => self.respostas.extend(bytes),
-            Comando::AbrirGaveta(n) => self.gavetas.push(n),
+            Comando::AbrirGaveta(n) => self.avisos.push(Aviso::Gaveta(n)),
+            Comando::Bipar => self.avisos.push(Aviso::Bip),
             Comando::Identificar(n) => self.identificar(n),
             Comando::Cortar => {
                 self.terminar_linha();
@@ -1346,10 +1355,10 @@ mod tests {
         {
             impressora.receber(comando);
         }
-        assert!(impressora.gavetas().is_empty());
+        assert!(impressora.avisos().is_empty());
         impressora.andar(usize::MAX);
-        assert_eq!(impressora.gavetas(), [2, 1]);
-        assert!(impressora.gavetas().is_empty(), "cada uma abre uma vez");
+        assert_eq!(impressora.avisos(), [Aviso::Gaveta(2), Aviso::Gaveta(1)]);
+        assert!(impressora.avisos().is_empty(), "cada uma abre uma vez");
     }
 
     #[test]
@@ -1460,52 +1469,55 @@ mod tests {
             .filter(|c| matches!(c, Comando::Ignorado(_)))
             .collect();
         assert_eq!(ignorados, [] as [&Comando; 0]);
-        // Em UTF-8, com a fonte condensada de 64 colunas e o texto centralizado.
+        // Em UTF-8, com 50 colunas, a condensada de 67 e o texto centralizado.
         let cupom = Impresso::na_bematech(bytes);
         let esperado = [
-            (48, "        Praça da Conceição, 100 - Centro"),
-            (184, "1 x Pão francês com maçã                   12,50"),
-            (218, "2 x Café à moda da avó                     17,00"),
-            (252, "1 x Água sem gás                            5,00"),
-            (286, "3 x Pão de queijo mineiro                  13,50"),
-            (388, "Cartão de débito                           48,00"),
+            (184, "1 x Pão francês com maçã                     12,50"),
+            (218, "2 x Café à moda da avó                       17,00"),
+            (252, "1 x Água sem gás                              5,00"),
+            (286, "3 x Pão de queijo mineiro                    13,50"),
+            (388, "Cartão de débito                             48,00"),
         ];
         for (topo, texto) in esperado {
             assert_eq!(cupom.linha(topo), texto);
         }
         let condensada = |topo| cupom.ler(0, topo, Fonte::B);
-        assert_eq!(condensada(490), "1234567890".repeat(6) + "1234");
+        assert_eq!(condensada(490), "1234567890".repeat(6) + "1234567");
         assert_eq!(
             condensada(524),
-            "Condensada: 64 colunas. Ação, coração, pêssego."
+            "Condensada: 67 colunas. Ação, coração, pêssego."
         );
+        let centro = |texto: &str| (608 - 12 * texto.chars().count()) / 2;
+        let endereco = "Praça da Conceição, 100 - Centro";
+        assert_eq!(cupom.ler(centro(endereco), 48, Fonte::A), endereco);
         let fim = "Cupom de exemplo sem valor fiscal";
-        assert_eq!(cupom.ler((576 - 12 * fim.len()) / 2, 880, Fonte::A), fim);
+        assert_eq!(cupom.ler(centro(fim), 880, Fonte::A), fim);
     }
 
     #[test]
-    fn bematech_tem_48_64_24_e_32_colunas_no_esc_bema() {
+    fn bematech_tem_50_67_25_e_33_colunas_no_esc_bema() {
         // Uma letra a mais do que cabe: ela vai sozinha para a segunda linha.
         for (estilo, colunas, largura) in [
-            (&b""[..], 48, 12),
-            (b"\x0F", 64, 9),
-            (b"\x1BW\x01", 24, 24),
-            (b"\x0F\x1BW1", 32, 18),
+            (&b""[..], 50, 12),
+            (b"\x0F", 67, 9),
+            (b"\x1BW\x01", 25, 24),
+            (b"\x0F\x1BW1", 33, 18),
         ] {
             let x = vec![b'x'; colunas + 1];
             let impresso = Impresso::na_bematech(&[estilo, &x, b"\n"].concat());
             assert_eq!(impresso.altura(), 2 * LINHA_BEMA);
+            assert_eq!(impresso.largura, 608);
             let ate = |topo: usize| {
-                let pretos = (0..576).filter(|x| (topo..topo + 24).any(|y| impresso.preto(*x, y)));
+                let pretos = (0..608).filter(|x| (topo..topo + 24).any(|y| impresso.preto(*x, y)));
                 pretos.max().unwrap()
             };
-            assert!(ate(0) >= 576 - largura, "{colunas} colunas");
+            assert!(ate(0) >= (colunas - 1) * largura, "{colunas} colunas");
             assert!(ate(LINHA_BEMA) < largura, "{colunas} colunas");
         }
-        let normal = Impresso::na_bematech(&[&[b'x'; 48][..], b"\n"].concat());
-        assert_eq!(normal.linha(0), "x".repeat(48));
-        let condensada = Impresso::na_bematech(&[b"\x0F", &[b'x'; 64][..], b"\n"].concat());
-        assert_eq!(condensada.ler(0, 0, Fonte::B), "x".repeat(64));
+        let normal = Impresso::na_bematech(&[&[b'x'; 50][..], b"\n"].concat());
+        assert_eq!(normal.linha(0), "x".repeat(50));
+        let condensada = Impresso::na_bematech(&[b"\x0F", &[b'x'; 67][..], b"\n"].concat());
+        assert_eq!(condensada.ler(0, 0, Fonte::B), "x".repeat(67));
     }
 
     #[test]
@@ -1615,7 +1627,7 @@ mod tests {
         assert_eq!(estreita.linha(LINHA_BEMA), "  56");
         // O alinhamento vale para a linha toda, mesmo no meio dela.
         let centro = Impresso::na_bematech(b"AB\x1Ba\x01\n");
-        assert_eq!(centro.ler(276, 0, Fonte::A), "AB");
+        assert_eq!(centro.ler((608 - 24) / 2, 0, Fonte::A), "AB");
     }
 
     #[test]
@@ -1655,7 +1667,7 @@ mod tests {
         let figura = qr.gerar().unwrap();
         let lado = figura.len() * 4;
         assert_eq!(impresso.altura(), lado);
-        let inicio = (576 - lado) / 2;
+        let inicio = (608 - lado) / 2;
         for (x, y) in (0..lado).flat_map(|y| (0..lado).map(move |x| (x, y))) {
             assert_eq!(impresso.preto(inicio + x, y), figura[y / 4][x / 4]);
         }

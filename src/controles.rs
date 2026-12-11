@@ -51,6 +51,11 @@ static GAVETA: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M4 4H20V20H4ZM4 12H20M10 16H14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+static BIP: Icon = Icon {
+    name: "bip",
+    view: 24.0,
+    body: r#"<path d="M6 16V11A6 6 0 0 1 18 11V16L20 18H4ZM10 21H14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 static FECHAR: Icon = Icon {
     name: "fechar",
     view: 24.0,
@@ -184,16 +189,30 @@ pub fn menu(s: &State) -> El {
         .child(lista)
 }
 
-/// Que gaveta abriu. Aparece por um tempo, mesmo sem o mouse, abaixo da barra.
-pub fn gavetas(s: &State) -> Option<El> {
-    let aviso = match s.gavetas.map(|ate| ate.is_some()) {
-        [true, true] => "Gavetas 1 e 2 abriram",
-        [true, false] => "Gaveta 1 abriu",
-        [false, true] => "Gaveta 2 abriu",
-        [false, false] => return None,
+/// Que gaveta abriu e se a impressora bipou. Aparecem por um tempo, mesmo sem o mouse, abaixo da
+/// barra.
+pub fn avisos(s: &State) -> El {
+    let gaveta = match s.gavetas.map(|ate| ate.is_some()) {
+        [true, true] => Some("Gavetas 1 e 2 abriram"),
+        [true, false] => Some("Gaveta 1 abriu"),
+        [false, true] => Some("Gaveta 2 abriu"),
+        [false, false] => None,
     };
-    let aviso = row()
-        .key("gaveta")
+    let bip = s.bip.map(|_| "Aviso sonoro");
+    let avisos = [("gaveta", &GAVETA, gaveta), ("bip", &BIP, bip)]
+        .into_iter()
+        .filter_map(|(chave, icone, texto)| Some(etiqueta(chave, icone, texto?)));
+    col()
+        .key("avisos")
+        .pin(Some(0.0), Some(ALTURA_DA_BARRA + 12.0), Some(0.0), None)
+        .gap(8.0)
+        .items_center()
+        .children(avisos)
+}
+
+fn etiqueta(chave: &'static str, icone: &'static Icon, texto: &str) -> El {
+    row()
+        .key(chave)
         .role("status")
         .h(44.0)
         .px(16.0)
@@ -201,17 +220,10 @@ pub fn gavetas(s: &State) -> Option<El> {
         .items_center()
         .radius(22.0)
         .fill(cor(FUNDO))
-        .child(icon(&GAVETA, 18.0).color(cor(AMARELO)))
-        .child(text(aviso).key("gaveta-texto").color(cor(BRANCO)));
-    // Desce um pouco ao aparecer e sobe ao sumir.
-    Some(
-        row()
-            .key("gavetas")
-            .pin(Some(0.0), Some(ALTURA_DA_BARRA + 12.0), Some(0.0), None)
-            .justify_center()
-            .transition(Transition::offset(0.0, -12.0).combined(Transition::opacity()))
-            .child(aviso),
-    )
+        // Desce um pouco ao aparecer e sobe ao sumir.
+        .transition(Transition::offset(0.0, -12.0).combined(Transition::opacity()))
+        .child(icon(icone, 18.0).color(cor(AMARELO)))
+        .child(text(texto).key(format!("{chave}-texto")).color(cor(BRANCO)))
 }
 
 /// Por que a impressora não ligou. Aparece mesmo sem o mouse, abaixo da barra.
@@ -517,7 +529,7 @@ mod tests {
         esperar(&mut rt, 1.0);
         let texto = |rt: &Janela| elemento(rt, "gaveta-texto").and_then(|e| e.text);
         // Sem o mouse sobre a janela.
-        assert_eq!(opacidade(&rt, "gavetas"), 1.0);
+        assert_eq!(opacidade(&rt, "gaveta"), 1.0);
         assert_eq!(texto(&rt).as_deref(), Some("Gaveta 2 abriu"));
         rt.state.impressora.receber(Comando::AbrirGaveta(1));
         esperar(&mut rt, 1.0);
@@ -527,6 +539,20 @@ mod tests {
         assert_eq!(texto(&rt).as_deref(), Some("Gaveta 1 abriu"));
         esperar(&mut rt, 2.0);
         assert!(elemento(&rt, "gaveta").is_none());
+    }
+
+    #[test]
+    fn avisa_que_bipou_junto_com_a_gaveta() {
+        let mut rt = abrir();
+        rt.state.impressora.receber(Comando::Bipar);
+        rt.state.impressora.receber(Comando::AbrirGaveta(1));
+        esperar(&mut rt, 1.0);
+        let texto = |chave| elemento(&rt, chave).and_then(|e| e.text);
+        assert_eq!(texto("bip-texto").as_deref(), Some("Aviso sonoro"));
+        assert_eq!(texto("gaveta-texto").as_deref(), Some("Gaveta 1 abriu"));
+        assert_eq!(opacidade(&rt, "bip"), 1.0);
+        esperar(&mut rt, 4.0);
+        assert!(elemento(&rt, "bip").is_none());
     }
 
     #[test]

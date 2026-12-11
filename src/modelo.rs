@@ -101,8 +101,10 @@ pub static BEMATECH_MP4200_TH: Modelo = Modelo {
     conjuntos: &[
         Conjunto {
             protocolo: Protocolo::EscBema,
-            // Papel de 80 mm com 72 mm de impressão: 48 colunas.
-            impressao: 576,
+            // Papel de 80 mm com 76 mm de impressão: 50 colunas, como numa MP-4200 TH de verdade.
+            // O manual não diz qual largura vem de fábrica, e a tabela de colunas dele é a de
+            // 72 mm, com 48 colunas.
+            impressao: 608,
             // 12×24 e a condensada, de 9 pontos.
             fontes: [Fonte::A, Fonte::B],
             // Faltam a árabe (7), a hebraica (21) e as chinesas e japonesas.

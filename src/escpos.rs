@@ -166,6 +166,8 @@ pub enum Comando {
     AvancarECortar(usize),
     /// Abre a gaveta 1 (pino 2 do conector) ou a 2 (pino 5).
     AbrirGaveta(u8),
+    /// Toca o aviso sonoro.
+    Bipar,
     /// Comando ainda sem efeito.
     Ignorado(Vec<u8>),
 }
@@ -284,9 +286,16 @@ impl Interpretador {
             return tamanho;
         }
         match self.conjunto.protocolo {
+            Protocolo::EscPos if self.qr_da_bematech(c) => escbema::tamanho(c),
             Protocolo::EscPos => tamanho(c),
             Protocolo::EscBema => escbema::tamanho(c),
         }
+    }
+
+    /// O QR Code do ESC/Bema, que os programas enviam à Bematech também no ESC/POS. O manual não
+    /// traz QR Code, mas no ESC/POS o `Q` não é nenhum outro código.
+    fn qr_da_bematech(&self, c: &[u8]) -> bool {
+        self.modelo.bematech() && c.starts_with(&[GS, b'k', b'Q'])
     }
 
     /// O tamanho, se é um dos comandos de configuração da Bematech, que valem nos dois conjuntos.
@@ -311,6 +320,9 @@ impl Interpretador {
             _ => {}
         }
         match self.conjunto.protocolo {
+            Protocolo::EscPos if self.qr_da_bematech(&c) => {
+                escbema::executar(c, saida, self.conjunto)
+            }
             Protocolo::EscPos => executar(c, saida, self.modelo, self.conjunto),
             Protocolo::EscBema => escbema::executar(c, saida, self.conjunto),
         }
@@ -540,6 +552,11 @@ fn executar(
         [ESC, b'p', m @ (0 | 1 | b'0' | b'1'), _, _] | [DLE, 0x14, 1, m @ (0 | 1), _] => {
             Comando::AbrirGaveta(1 + (m & 1))
         }
+        // O bip da Elgin e da Bematech: quantas vezes, e o tempo ligado e desligado.
+        [ESC, b'(', b'A', 5, 0, b'a', b'd', vezes, _, _] => match vezes {
+            0 => return Estado::Livre,
+            _ => Comando::Bipar,
+        },
         // Com papel, e com a gaveta fechada.
         [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
         [GS, b'r', 2 | b'2'] => Comando::Responder(&[1]),
@@ -810,13 +827,35 @@ mod tests {
     fn gaveta_e_bip_nao_estragam_a_imagem() {
         let (normal, com_extras) = (ler(PADRAO), ler(GAVETA_E_BIP));
         assert_eq!(linhas(&normal), linhas(&com_extras));
-        // O bip é ignorado.
-        let ignorados = com_extras
-            .iter()
-            .filter(|c| matches!(c, Comando::Ignorado(_)));
-        assert_eq!(ignorados.count(), 1);
-        assert_eq!(com_extras[1], Comando::AbrirGaveta(1));
+        assert!(!com_extras.iter().any(|c| matches!(c, Comando::Ignorado(_))));
+        assert_eq!(com_extras[..2], [Comando::Bipar, Comando::AbrirGaveta(1)]);
         assert!(!com_extras.iter().any(|c| matches!(c, Comando::Texto(_))));
+    }
+
+    #[test]
+    fn bipa_nos_dois_conjuntos() {
+        // Como o driver da i9 e o escpos_buffer enviam: vezes, tempo ligado e desligado.
+        let pos = b"\x1B(A\x05\x00ad\x02\x02\x01";
+        assert_eq!(ler(pos), [Comando::Bipar]);
+        assert!(
+            ler(b"\x1B(A\x05\x00ad\x00\x02\x01").is_empty(),
+            "nenhuma vez"
+        );
+        assert_eq!(
+            na_bematech(&[b"\x1D\xF9 1", &pos[..]].concat())[1..],
+            [Comando::Bipar]
+        );
+        // No ESC/Bema, o bip tem outro formato. O BEL a i9 não conhece.
+        assert_eq!(
+            na_bematech(b"\x1B(A\x04\x00\x01\x64\x00\x00"),
+            [Comando::Bipar]
+        );
+        assert!(
+            na_bematech(b"\x1B(A\x04\x000\x64\x00\x00").is_empty(),
+            "desliga"
+        );
+        assert_eq!(na_bematech(b"\x07"), [Comando::Bipar]);
+        assert!(ler(b"\x07").is_empty());
     }
 
     #[test]
@@ -1057,6 +1096,28 @@ mod tests {
     }
 
     #[test]
+    fn qr_code_do_esc_bema_tambem_no_esc_pos_da_bematech() {
+        // Como o escpos_buffer envia com 42 colunas: passa para o ESC/POS e manda o QR do ESC/Bema.
+        let bytes = [
+            &b"\x1D\xF950\x1Bt\x02\x1D\xF951\x1BM\x00\x1Bt\x02\x1Ba1"[..],
+            b"\x1DkQ\x02\x08\x00\x01\x05\x00ok\x00\r\n\x1Ba0",
+        ]
+        .concat();
+        let comandos = na_bematech(&bytes);
+        let qr = comandos.iter().find_map(|c| match c {
+            Comando::Qr(qr) => Some(qr),
+            _ => None,
+        });
+        assert_eq!(
+            qr.map(|qr| (&qr.dados[..], qr.modulo)),
+            Some((&b"ok"[..], 4))
+        );
+        assert!(!comandos.iter().any(|c| matches!(c, Comando::Texto(_))));
+        // A i9 não conhece.
+        assert!(matches!(ler(b"\x1DkQ")[..], [Comando::Ignorado(_)]));
+    }
+
+    #[test]
     fn troca_de_conjunto_de_comandos() {
         let mut bema = Interpretador::novo(&BEMATECH_MP4200_TH);
         // No ESC/Bema, o ESC E não tem parâmetro: o 1 é texto.
@@ -1122,7 +1183,8 @@ mod tests {
             b"\x1D\xF9D\x01\x02",
         ];
         for comando in comandos {
-            let saida = na_bematech(&[comando, b"\x07ok"].concat());
+            // O ETX não faz nada no simulador: separa o comando do texto.
+            let saida = na_bematech(&[comando, b"\x03ok"].concat());
             let Some(Comando::Texto(texto)) = saida.last() else {
                 panic!("{comando:02X?} virou {saida:02X?}");
             };

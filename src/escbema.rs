@@ -28,6 +28,8 @@ pub fn controle(b: u8, cr_avanca: bool, conjunto: &Conjunto) -> Option<Comando> 
         // CAN e STX: esquecem o que ainda não foi impresso.
         0x18 | 0x02 => Comando::ApagarLinha,
         0x05 => Comando::Responder(ENQ),
+        // O manual não traz o BEL, mas há programas que o enviam para tocar o bip.
+        0x07 => Comando::Bipar,
         // FF: avança até a próxima página, que o simulador não conta.
         0x0C => Comando::Ignorado(vec![b]),
         _ => return None,
@@ -194,6 +196,9 @@ pub fn executar(c: Vec<u8>, saida: &mut Vec<Comando>, conjunto: &'static Conjunt
         // O parâmetro é o tempo do pulso.
         [ESC, b'v', _] => Comando::AbrirGaveta(1),
         [ESC, 0x80, _] => Comando::AbrirGaveta(2),
+        // O bip, por um tempo em milissegundos. O 0 desliga.
+        [ESC, b'(', b'A', 4, 0, 1 | b'1', _, _, _] => Comando::Bipar,
+        [ESC, b'(', b'A', 4, 0, 0 | b'0', _, _, _] => return Estado::Livre,
         [ESC, b'@'] => Comando::Reiniciar,
         // Intensidade (obsoleto), teclas do painel e sensor: nada muda no simulador.
         [ESC, b'N' | b'y' | b'b', _] => return Estado::Livre,

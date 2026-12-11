@@ -34,8 +34,8 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Menu de modelo.** Elgin i9 ou Bematech MP-4200 TH. Trocar é como desligar uma impressora e
   ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
-- **Gaveta.** Quando o programa abre a gaveta 1 ou a 2, a janela avisa por 4 segundos, também sem o
-  mouse. É a única forma de ver que o comando chegou.
+- **Gaveta e bip.** Quando o programa abre a gaveta 1 ou a 2, ou toca o aviso sonoro, a janela avisa
+  por 4 segundos, também sem o mouse. É a única forma de ver que o comando chegou.
 - **Ao abrir de novo**, a janela volta ao lugar e ao tamanho em que estava, maximizada ou não, com o
   mesmo modelo. Fica gravado em `preferencias.txt`, na pasta de configurações do sistema
   (`~/.config/tpsimulator` no Linux, `%APPDATA%\TPSimulator` no Windows e
@@ -140,6 +140,7 @@ seguem o padrão ESC/POS da Epson:
 | `LF`, `ESC d`, `ESC J`, `ESC 2`, `ESC 3`, `ESC SP` | Avanço do papel, espaço entre linhas e entre letras |
 | `GS V`, `ESC i`, `ESC m` | Corte |
 | `ESC p`, `DLE DC4` | Abre a gaveta 1 (pino 2) ou a 2 (pino 5) |
+| `ESC ( A` | Bip, no formato da Elgin e da Bematech (`05 00 61 64`) |
 | `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: UPC-A, UPC-E, EAN-13, EAN-8, Code 39, ITF, Codabar, Code 93 e Code 128 |
 | `GS ( k` | QR Code e PDF417 |
 | `ESC *`, `GS ( L`, `GS 8 L` | Imagem |
@@ -169,13 +170,18 @@ ESC/POS. Cada um tem largura, fontes e códigos de página próprios:
 
 | Item | ESC/Bema | ESC/POS |
 |---|---|---|
-| Largura de impressão | 72 mm = 576 pontos | 73,6 mm = 588 pontos |
-| Fontes | 12×24 (48 colunas) e condensada de 9 pontos (64) | C 14×24 (42 colunas) e D 10,5×24 (56) |
+| Largura de impressão | 76 mm = 608 pontos | 73,6 mm = 588 pontos |
+| Fontes | 12×24 (50 colunas) e condensada de 9 pontos (67) | C 14×24 (42 colunas) e D 10,5×24 (56) |
 | Códigos de página (`ESC t`) | 2 PC850 (padrão), 3 PC437, 4 PC860, 5 PC858, 6 PC866, 8 UTF-8 | 0 PC437, 2 PC850 (padrão), 3 PC860, 17 PC866, 19 PC858 |
 | Código de barras | 162 pontos de altura, legenda em cima | 192 pontos, sem legenda |
 | Unidade de `ESC J`, `ESC 3` e `GS V 66` | ponto (e o `ESC J n` avança n − 48) | meio ponto |
 
 O papel é de 80 mm, como na i9, e cada conjunto imprime centralizado nele.
+
+No ESC/Bema, a largura de impressão é gravada na impressora (`GS F9 '!'`): 72 ou 76 mm no papel de
+80 mm. O manual não diz qual vem de fábrica, e a tabela de colunas dele é a de 72 mm, com 48. O
+simulador usa 76 mm, com 50 colunas, porque é assim que uma MP-4200 TH real imprime: 50 letras na
+fonte normal cabem sem quebrar.
 
 ### Trocar de conjunto
 
@@ -229,6 +235,7 @@ zcat /opt/bematech/ppds/MP4200_80mm.ppd.gz | grep -v bemafilters.sh > mp4200-ras
 | `CAN`, `STX` | Apaga a linha que ainda não saiu |
 | `ESC i`, `ESC w`, `ESC m` | Corte |
 | `ESC v`, `ESC 80h` | Abre a gaveta 1 ou a 2 |
+| `ESC ( A`, `BEL` | Bip |
 | `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: os do ESC/POS e mais ISBN, MSI e Plessey. Também QR Code e PDF417. |
 | `ESC K`, `ESC *`, `GS v 0`, `FS q`, `FS p`, `GS *`, `GS /` | Imagem e logo gravado |
 | `ENQ`, `GS F8`, `GS F9 '` | Consulta de estado e de informações da impressora |
@@ -291,7 +298,8 @@ Cada uma termina com algo que dá para usar.
   simulador usa meio ponto, como no `ESC J` e no `GS V 66`, o que bate com o driver.
 - **QR Code na MP-4200 TH.** O manual não traz QR Code. No ESC/Bema, o simulador segue o comando
   que os programas usam (`GS k Q`), e os dados acabam no primeiro byte zero, porque há programas que
-  o contam no tamanho. No ESC/POS, segue o padrão da Epson.
+  o contam no tamanho. No ESC/POS, segue o padrão da Epson e aceita também o `GS k Q`, porque há
+  programas que passam para o ESC/POS e continuam enviando o QR Code do ESC/Bema.
 - **Respostas da MP-4200 TH.** O `ENQ` responde `29h`: ligada, com papel e cabeça abaixada, segundo
   um exemplo calculado a partir do manual. O número de série, a data e as versões que o `GS F9 '`
   devolve são inventados.
@@ -301,6 +309,9 @@ Cada uma termina com algo que dá para usar.
 - **O que falta na MP-4200 TH:** a página padrão e a largura do papel gravadas (`GS F9 '7'` e
   `GS F9 '!'`), as páginas árabe e hebraica e as chinesas e japonesas, o modo de despejo em
   hexadecimal (`ESC x`), a impressão de cabeça para baixo (`ESC }`), o micro QR e o avanço de página
-  (`FF`). O `DEL` deveria apagar a letra anterior; no simulador, só é descartado.
+  (`FF`). O `DEL` deveria apagar a letra anterior; no simulador, só é descartado. A largura de
+  impressão do ESC/Bema é sempre a de 76 mm.
+- **BEL na MP-4200 TH.** O manual não traz o `BEL` no ESC/Bema, mas há programas que o enviam para
+  tocar o bip, e o simulador avisa que bipou.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em
   todas as linhas ao mesmo tempo.
