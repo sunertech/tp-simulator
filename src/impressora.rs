@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::barras::{Barras, Tipo};
 use crate::codigos::{Figura, Pdf417, Qr};
-use crate::escpos::{Alinhamento, Comando, Fonte, Indice};
+use crate::escpos::{Alinhamento, Bip, Comando, Fonte, Indice};
 use crate::fonte::Desenho;
 use crate::imagem::{self, Imagem};
 use crate::modelo::{Conjunto, Modelo, Protocolo};
@@ -22,7 +22,7 @@ const MAXIMO_DE_LOGOS: usize = 64;
 pub enum Aviso {
     /// A gaveta 1 ou a 2 abriu.
     Gaveta(u8),
-    Bip,
+    Bip(Bip),
 }
 
 pub struct Impressora {
@@ -345,7 +345,7 @@ impl Impressora {
             }
             Comando::Responder(bytes) => self.respostas.extend(bytes),
             Comando::AbrirGaveta(n) => self.avisos.push(Aviso::Gaveta(n)),
-            Comando::Bipar => self.avisos.push(Aviso::Bip),
+            Comando::Bipar(bip) => self.avisos.push(Aviso::Bip(bip)),
             Comando::Identificar(n) => self.identificar(n),
             Comando::Cortar => {
                 self.terminar_linha();

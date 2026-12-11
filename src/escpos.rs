@@ -1,6 +1,8 @@
 //! Transforma os bytes recebidos em comandos da impressora. Aqui fica o ESC/POS e o que os dois
 //! conjuntos de comandos têm em comum; o ESC/Bema, que só a Bematech entende, está em `escbema.rs`.
 
+use std::time::Duration;
+
 use crate::barras::Tipo;
 use crate::codigos::{Correcao, Pdf417, Qr};
 use crate::escbema;
@@ -44,6 +46,25 @@ pub enum Indice {
     Nenhum,
     Sobrescrito,
     Subscrito,
+}
+
+/// Como o bip toca: quantas vezes, e quanto tempo fica ligado e desligado em cada uma.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bip {
+    pub vezes: u8,
+    pub ligado: Duration,
+    pub desligado: Duration,
+}
+
+impl Bip {
+    /// Um toque só, como o do BEL e o do ESC/Bema.
+    pub fn um(ligado: Duration) -> Self {
+        Bip {
+            vezes: 1,
+            ligado,
+            desligado: Duration::ZERO,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -167,7 +188,7 @@ pub enum Comando {
     /// Abre a gaveta 1 (pino 2 do conector) ou a 2 (pino 5).
     AbrirGaveta(u8),
     /// Toca o aviso sonoro.
-    Bipar,
+    Bipar(Bip),
     /// Comando ainda sem efeito.
     Ignorado(Vec<u8>),
 }
@@ -552,10 +573,15 @@ fn executar(
         [ESC, b'p', m @ (0 | 1 | b'0' | b'1'), _, _] | [DLE, 0x14, 1, m @ (0 | 1), _] => {
             Comando::AbrirGaveta(1 + (m & 1))
         }
-        // O bip da Elgin e da Bematech: quantas vezes, e o tempo ligado e desligado.
-        [ESC, b'(', b'A', 5, 0, b'a', b'd', vezes, _, _] => match vezes {
+        // O bip da Elgin e da Bematech: quantas vezes (até 63), e o tempo ligado e desligado em
+        // décimos de segundo.
+        [ESC, b'(', b'A', 5, 0, b'a', b'd', vezes, ligado, desligado] => match vezes {
             0 => return Estado::Livre,
-            _ => Comando::Bipar,
+            _ => Comando::Bipar(Bip {
+                vezes: vezes.min(63),
+                ligado: Duration::from_millis(100 * u64::from(ligado)),
+                desligado: Duration::from_millis(100 * u64::from(desligado)),
+            }),
         },
         // Com papel, e com a gaveta fechada.
         [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
@@ -828,7 +854,16 @@ mod tests {
         let (normal, com_extras) = (ler(PADRAO), ler(GAVETA_E_BIP));
         assert_eq!(linhas(&normal), linhas(&com_extras));
         assert!(!com_extras.iter().any(|c| matches!(c, Comando::Ignorado(_))));
-        assert_eq!(com_extras[..2], [Comando::Bipar, Comando::AbrirGaveta(1)]);
+        // O driver da i9 pede 3 toques de 0,2 s, com 0,1 s de silêncio entre eles.
+        let bip = Bip {
+            vezes: 3,
+            ligado: Duration::from_millis(200),
+            desligado: Duration::from_millis(100),
+        };
+        assert_eq!(
+            com_extras[..2],
+            [Comando::Bipar(bip), Comando::AbrirGaveta(1)]
+        );
         assert!(!com_extras.iter().any(|c| matches!(c, Comando::Texto(_))));
     }
 
@@ -836,25 +871,36 @@ mod tests {
     fn bipa_nos_dois_conjuntos() {
         // Como o driver da i9 e o escpos_buffer enviam: vezes, tempo ligado e desligado.
         let pos = b"\x1B(A\x05\x00ad\x02\x02\x01";
-        assert_eq!(ler(pos), [Comando::Bipar]);
+        let duas_vezes = || {
+            Comando::Bipar(Bip {
+                vezes: 2,
+                ligado: Duration::from_millis(200),
+                desligado: Duration::from_millis(100),
+            })
+        };
+        assert_eq!(ler(pos), [duas_vezes()]);
+        let ms = |ms| Comando::Bipar(Bip::um(Duration::from_millis(ms)));
         assert!(
             ler(b"\x1B(A\x05\x00ad\x00\x02\x01").is_empty(),
             "nenhuma vez"
         );
         assert_eq!(
             na_bematech(&[b"\x1D\xF9 1", &pos[..]].concat())[1..],
-            [Comando::Bipar]
+            [duas_vezes()]
         );
+        // Nunca mais que 63 vezes.
+        assert!(matches!(
+            ler(b"\x1B(A\x05\x00ad\xFF\x01\x01")[..],
+            [Comando::Bipar(Bip { vezes: 63, .. })]
+        ));
         // No ESC/Bema, o bip tem outro formato. O BEL a i9 não conhece.
-        assert_eq!(
-            na_bematech(b"\x1B(A\x04\x00\x01\x64\x00\x00"),
-            [Comando::Bipar]
-        );
+        assert_eq!(na_bematech(b"\x1B(A\x04\x00\x01\x64\x00\x00"), [ms(100)]);
+        assert_eq!(na_bematech(b"\x1B(A\x04\x001\x2C\x01\x00"), [ms(300)]);
         assert!(
             na_bematech(b"\x1B(A\x04\x000\x64\x00\x00").is_empty(),
             "desliga"
         );
-        assert_eq!(na_bematech(b"\x07"), [Comando::Bipar]);
+        assert_eq!(na_bematech(b"\x07"), [ms(200)]);
         assert!(ler(b"\x07").is_empty());
     }
 

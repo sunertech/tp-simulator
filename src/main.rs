@@ -17,6 +17,7 @@ mod pagina;
 mod papel;
 mod preferencias;
 mod servidor;
+mod som;
 mod view;
 
 use std::io;
@@ -29,6 +30,7 @@ use crate::impressora::{Aviso, Impressora};
 use crate::modelo::Modelo;
 use crate::preferencias::Preferencias;
 use crate::servidor::{Evento, Servidor};
+use crate::som::Som;
 
 /// Por quanto tempo a janela avisa que uma gaveta abriu ou que a impressora bipou.
 const TEMPO_DO_AVISO: f64 = 4.0;
@@ -51,6 +53,7 @@ pub struct State {
     pub gavetas: [Option<f64>; 2],
     /// Até quando a janela mostra que a impressora bipou.
     pub bip: Option<f64>,
+    som: Som,
     pub preferencias: Preferencias,
     /// Quando gravar as preferências que mudaram.
     gravar_em: Option<Instant>,
@@ -60,6 +63,7 @@ impl State {
     fn novo(
         abrir_porta: impl Fn() -> Result<Servidor, String> + 'static,
         preferencias: Preferencias,
+        som: Som,
     ) -> Self {
         State {
             interpretador: Interpretador::novo(preferencias.modelo),
@@ -72,6 +76,7 @@ impl State {
             menu_aberto: false,
             gavetas: [None; 2],
             bip: None,
+            som,
             preferencias,
             gravar_em: None,
         }
@@ -185,7 +190,10 @@ fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     for aviso in s.impressora.avisos() {
         let ate = match aviso {
             Aviso::Gaveta(n) => &mut s.gavetas[usize::from(n - 1)],
-            Aviso::Bip => &mut s.bip,
+            Aviso::Bip(bip) => {
+                s.som.tocar(bip);
+                &mut s.bip
+            }
         };
         *ate = Some(agora + TEMPO_DO_AVISO);
         mudou = true;
@@ -239,7 +247,7 @@ fn main() {
             Servidor::abrir(&endereco, move || impressora.wake())
                 .map_err(|erro| explicar(&endereco, &erro))
         };
-        State::novo(abrir_porta, preferencias)
+        State::novo(abrir_porta, preferencias, Som::novo())
     })
     .on_ready(move |_| janela.update(|s, _| s.ligar()))
     .run();

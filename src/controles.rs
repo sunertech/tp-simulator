@@ -334,10 +334,12 @@ fn so_ligada(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::escpos::Bip;
     use crate::modelo::ELGIN_I9;
     use crate::papel::Conteudo;
     use crate::preferencias::Preferencias;
     use crate::servidor::Servidor;
+    use crate::som::Som;
     use crate::view::view;
     use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
     use std::cell::Cell;
@@ -350,6 +352,7 @@ mod tests {
         let estado = State::novo(
             || Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string()),
             Preferencias::default(),
+            Som::mudo(),
         );
         com_estado(estado)
     }
@@ -542,11 +545,15 @@ mod tests {
     }
 
     #[test]
-    fn avisa_que_bipou_junto_com_a_gaveta() {
+    fn bipa_e_avisa_junto_com_a_gaveta() {
         let mut rt = abrir();
-        rt.state.impressora.receber(Comando::Bipar);
+        let (som, tocados) = Som::para_teste();
+        rt.state.som = som;
+        let bip = Bip::um(Duration::from_millis(200));
+        rt.state.impressora.receber(Comando::Bipar(bip));
         rt.state.impressora.receber(Comando::AbrirGaveta(1));
         esperar(&mut rt, 1.0);
+        assert_eq!(tocados.try_iter().collect::<Vec<_>>(), [bip]);
         let texto = |chave| elemento(&rt, chave).and_then(|e| e.text);
         assert_eq!(texto("bip-texto").as_deref(), Some("Aviso sonoro"));
         assert_eq!(texto("gaveta-texto").as_deref(), Some("Gaveta 1 abriu"));
@@ -565,7 +572,11 @@ mod tests {
             }
             Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string())
         };
-        let mut rt = com_estado(State::novo(abrir_porta, Preferencias::default()));
+        let mut rt = com_estado(State::novo(
+            abrir_porta,
+            Preferencias::default(),
+            Som::mudo(),
+        ));
         assert_eq!(opacidade(&rt, "aviso"), 1.0);
 
         // Nem a barra, que aparece com o mouse, pode cobrir o botão.

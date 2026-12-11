@@ -35,7 +35,9 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
   ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
 - **Gaveta e bip.** Quando o programa abre a gaveta 1 ou a 2, ou toca o aviso sonoro, a janela avisa
-  por 4 segundos, também sem o mouse. É a única forma de ver que o comando chegou.
+  por 4 segundos, também sem o mouse. É a única forma de ver que o comando chegou. O bip também
+  toca no alto-falante, com as vezes e os tempos pedidos, até 10 segundos. Não há botão para
+  silenciar: o bip é curto, e o volume do sistema já controla o TPSimulator.
 - **Ao abrir de novo**, a janela volta ao lugar e ao tamanho em que estava, maximizada ou não, com o
   mesmo modelo. Fica gravado em `preferencias.txt`, na pasta de configurações do sistema
   (`~/.config/tpsimulator` no Linux, `%APPDATA%\TPSimulator` no Windows e
@@ -312,6 +314,6 @@ Cada uma termina com algo que dá para usar.
   (`FF`). O `DEL` deveria apagar a letra anterior; no simulador, só é descartado. A largura de
   impressão do ESC/Bema é sempre a de 76 mm.
 - **BEL na MP-4200 TH.** O manual não traz o `BEL` no ESC/Bema, mas há programas que o enviam para
-  tocar o bip, e o simulador avisa que bipou.
+  tocar o bip. O simulador toca 0,2 segundo.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em
   todas as linhas ao mesmo tempo.

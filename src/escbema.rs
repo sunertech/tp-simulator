@@ -3,9 +3,11 @@
 //!
 //! A referência é o manual do programador da MP-4200 TH, revisão 1.0 de 2010.
 
+use std::time::Duration;
+
 use crate::barras::Tipo;
 use crate::codigos::{Correcao, Pdf417, Qr};
-use crate::escpos::{self, Comando, ESC, Estado, GS, Indice, dois};
+use crate::escpos::{self, Bip, Comando, ESC, Estado, GS, Indice, dois};
 use crate::imagem::Imagem;
 use crate::modelo::Conjunto;
 use crate::pagina::{self, Pagina};
@@ -29,7 +31,7 @@ pub fn controle(b: u8, cr_avanca: bool, conjunto: &Conjunto) -> Option<Comando> 
         0x18 | 0x02 => Comando::ApagarLinha,
         0x05 => Comando::Responder(ENQ),
         // O manual não traz o BEL, mas há programas que o enviam para tocar o bip.
-        0x07 => Comando::Bipar,
+        0x07 => Comando::Bipar(Bip::um(Duration::from_millis(200))),
         // FF: avança até a próxima página, que o simulador não conta.
         0x0C => Comando::Ignorado(vec![b]),
         _ => return None,
@@ -197,7 +199,9 @@ pub fn executar(c: Vec<u8>, saida: &mut Vec<Comando>, conjunto: &'static Conjunt
         [ESC, b'v', _] => Comando::AbrirGaveta(1),
         [ESC, 0x80, _] => Comando::AbrirGaveta(2),
         // O bip, por um tempo em milissegundos. O 0 desliga.
-        [ESC, b'(', b'A', 4, 0, 1 | b'1', _, _, _] => Comando::Bipar,
+        [ESC, b'(', b'A', 4, 0, 1 | b'1', n1, n2, _] => {
+            Comando::Bipar(Bip::um(Duration::from_millis(dois(n1, n2) as u64)))
+        }
         [ESC, b'(', b'A', 4, 0, 0 | b'0', _, _, _] => return Estado::Livre,
         [ESC, b'@'] => Comando::Reiniciar,
         // Intensidade (obsoleto), teclas do painel e sensor: nada muda no simulador.

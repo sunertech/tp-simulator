@@ -140,6 +140,7 @@ mod tests {
     use crate::modelo::ELGIN_I9;
     use crate::preferencias::Preferencias;
     use crate::servidor::Evento;
+    use crate::som::Som;
     use rune::{Env, Runtime, WheelEvent};
 
     const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
@@ -161,7 +162,7 @@ mod tests {
 
     fn abrir() -> Runtime<State> {
         let mut rt = Runtime::new(
-            State::novo(|| unreachable!(), Preferencias::default()),
+            State::novo(|| unreachable!(), Preferencias::default(), Som::mudo()),
             view,
             JANELA,
             Env::new(true, 1.0),
