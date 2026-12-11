@@ -15,21 +15,25 @@ mod impressora;
 mod modelo;
 mod pagina;
 mod papel;
+mod preferencias;
 mod servidor;
 mod view;
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rune::{App, AppSpec, Tx, WindowOptions};
+use rune::{App, AppSpec, Tx, WindowOptions, WindowPlacement};
 
 use crate::escpos::Interpretador;
 use crate::impressora::Impressora;
-use crate::modelo::{ELGIN_I9, Modelo};
+use crate::modelo::Modelo;
+use crate::preferencias::Preferencias;
 use crate::servidor::{Evento, Servidor};
 
 /// Por quanto tempo a janela avisa que uma gaveta abriu.
 const AVISO_DA_GAVETA: f64 = 4.0;
+/// Quanto a janela fica parada antes de gravar o lugar dela: arrastar não grava a cada passo.
+const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
 
 pub struct State {
     interpretador: Interpretador,
@@ -45,13 +49,19 @@ pub struct State {
     pub menu_aberto: bool,
     /// Até quando a janela mostra que a gaveta 1 e a 2 abriram.
     pub gavetas: [Option<f64>; 2],
+    pub preferencias: Preferencias,
+    /// Quando gravar as preferências que mudaram.
+    gravar_em: Option<Instant>,
 }
 
 impl State {
-    fn novo(abrir_porta: impl Fn() -> Result<Servidor, String> + 'static) -> Self {
+    fn novo(
+        abrir_porta: impl Fn() -> Result<Servidor, String> + 'static,
+        preferencias: Preferencias,
+    ) -> Self {
         State {
-            interpretador: Interpretador::default(),
-            impressora: Impressora::nova(&ELGIN_I9),
+            interpretador: Interpretador::novo(preferencias.modelo),
+            impressora: Impressora::nova(preferencias.modelo),
             andou_ate: None,
             imagens: view::Imagens::default(),
             abrir_porta: Box::new(abrir_porta),
@@ -59,6 +69,8 @@ impl State {
             aviso: None,
             menu_aberto: false,
             gavetas: [None; 2],
+            preferencias,
+            gravar_em: None,
         }
     }
 
@@ -86,6 +98,15 @@ impl State {
     pub fn trocar_modelo(&mut self, modelo: &'static Modelo) {
         self.interpretador = Interpretador::novo(modelo);
         self.impressora.trocar_modelo(modelo);
+        self.preferencias.modelo = modelo;
+        self.gravar_em = Some(Instant::now());
+    }
+
+    fn gravar_preferencias(&mut self) {
+        self.gravar_em = None;
+        if let Err(erro) = self.preferencias.gravar() {
+            eprintln!("Não foi possível guardar o modelo e o lugar da janela: {erro}");
+        }
     }
 
     fn receber(&mut self, evento: Evento) {
@@ -129,7 +150,29 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     {
         servidor.responder(&respostas);
     }
+    if let Some(quando) = s.gravar_em {
+        match quando.checked_duration_since(Instant::now()) {
+            Some(falta) if !falta.is_zero() => tx.wake_after(falta),
+            _ => s.gravar_preferencias(),
+        }
+    }
     mostrar_gavetas(s, agora, tx) || faltam < linhas
+}
+
+/// A janela mudou de lugar ou de tamanho. Grava quando ela parar.
+fn mudou_de_lugar(s: &mut State, lugar: WindowPlacement, tx: &mut Tx) -> bool {
+    if s.preferencias.mover(lugar) {
+        s.gravar_em = Some(Instant::now() + ESPERA_PARA_GRAVAR);
+        tx.wake_after(ESPERA_PARA_GRAVAR);
+    }
+    false
+}
+
+/// Grava o que ainda esperava a janela parar.
+fn fechou(s: &mut State, _: &mut Tx) {
+    if s.gravar_em.is_some() {
+        s.gravar_preferencias();
+    }
 }
 
 /// Avisa que uma gaveta abriu, e tira o aviso depois de um tempo. Devolve se mudou alguma coisa.
@@ -170,14 +213,24 @@ fn main() {
             view::view,
         )
     })
-    .window_options(WindowOptions::default().borderless(true));
+    .window_options(WindowOptions::default().borderless(true))
+    .on_placement(mudou_de_lugar)
+    .on_close(fechou);
+    let preferencias = preferencias::arquivo_padrao()
+        .map(Preferencias::ler)
+        .unwrap_or_default();
+    let app = match preferencias.janela {
+        Some(lugar) => app.window_placement(lugar),
+        None => app,
+    };
     let (impressora, janela) = (app.handle(), app.handle());
     app.init(move || {
-        State::novo(move || {
+        let abrir_porta = move || {
             let impressora = impressora.clone();
             Servidor::abrir(&endereco, move || impressora.wake())
                 .map_err(|erro| explicar(&endereco, &erro))
-        })
+        };
+        State::novo(abrir_porta, preferencias)
     })
     .on_ready(move |_| janela.update(|s, _| s.ligar()))
     .run();

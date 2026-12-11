@@ -40,6 +40,13 @@ o seu sistema reage.
 
 Role para cima para ver os cupons anteriores. Eles ficam guardados até fechar o programa.
 
+Ao abrir de novo, a janela volta ao lugar e ao tamanho em que estava, com o mesmo modelo de
+impressora. Para voltar ao começo, apague o arquivo `preferencias.txt`, que fica em:
+
+- Windows: `%APPDATA%\TPSimulator`
+- macOS: `~/Library/Application Support/TPSimulator`
+- Linux: `~/.config/tpsimulator`
+
 ## Imprimir direto pela rede
 
 É como a maioria dos sistemas de PDV imprime. No sistema, configure uma impressora de rede (IP) com:

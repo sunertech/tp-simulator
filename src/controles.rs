@@ -324,6 +324,7 @@ mod tests {
     use super::*;
     use crate::modelo::ELGIN_I9;
     use crate::papel::Conteudo;
+    use crate::preferencias::Preferencias;
     use crate::servidor::Servidor;
     use crate::view::view;
     use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
@@ -334,8 +335,10 @@ mod tests {
     type Janela = Runtime<State>;
 
     fn abrir() -> Janela {
-        let estado =
-            State::novo(|| Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string()));
+        let estado = State::novo(
+            || Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string()),
+            Preferencias::default(),
+        );
         com_estado(estado)
     }
 
@@ -470,6 +473,7 @@ mod tests {
         clicar(&mut rt, "bematech-mp4200-th");
         esperar(&mut rt, 1.0);
         assert_eq!(rt.state.impressora.modelo().nome, "Bematech MP-4200 TH");
+        assert_eq!(rt.state.preferencias.modelo.nome, "Bematech MP-4200 TH");
         assert!(elemento(&rt, "menu").is_none());
         assert_eq!(pontos(&rt), antes);
 
@@ -529,12 +533,13 @@ mod tests {
     fn porta_ocupada_avisa_sem_o_mouse_e_deixa_tentar_de_novo() {
         let ocupada = Rc::new(Cell::new(true));
         let agora = ocupada.clone();
-        let mut rt = com_estado(State::novo(move || {
+        let abrir_porta = move || {
             if agora.get() {
                 return Err("9100 já está em uso".into());
             }
             Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string())
-        }));
+        };
+        let mut rt = com_estado(State::novo(abrir_porta, Preferencias::default()));
         assert_eq!(opacidade(&rt, "aviso"), 1.0);
 
         // Nem a barra, que aparece com o mouse, pode cobrir o botão.

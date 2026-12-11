@@ -140,6 +140,7 @@ pub fn cor(hex: &str) -> Color {
 mod tests {
     use super::*;
     use crate::modelo::ELGIN_I9;
+    use crate::preferencias::Preferencias;
     use crate::servidor::Evento;
     use rune::{Env, Runtime, WheelEvent};
 
@@ -162,7 +163,7 @@ mod tests {
 
     fn abrir() -> Runtime<State> {
         let mut rt = Runtime::new(
-            State::novo(|| unreachable!()),
+            State::novo(|| unreachable!(), Preferencias::default()),
             view,
             JANELA,
             Env::new(true, 1.0),

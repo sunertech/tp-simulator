@@ -36,6 +36,10 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
 - **Gaveta.** Quando o programa abre a gaveta 1 ou a 2, a janela avisa por 4 segundos, também sem o
   mouse. É a única forma de ver que o comando chegou.
+- **Ao abrir de novo**, a janela volta ao lugar e ao tamanho em que estava, maximizada ou não, com o
+  mesmo modelo. Fica gravado em `preferencias.txt`, na pasta de configurações do sistema
+  (`~/.config/tpsimulator` no Linux, `%APPDATA%\TPSimulator` no Windows e
+  `~/Library/Application Support/TPSimulator` no macOS). O papel impresso não é guardado.
 
 ## Como funciona por dentro
 
@@ -60,6 +64,7 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. Cada linha tem a largura do papel, 80 mm, e cada conjunto de comandos imprime centralizado nela. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
+| `src/preferencias.rs` | Lembra o modelo e o lugar da janela de uma vez para a outra. |
 | `src/main.rs` | Junta tudo: liga, desliga e, a cada quadro, leva os bytes do servidor até o papel. |
 
 Decisões:
