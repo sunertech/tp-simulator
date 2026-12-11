@@ -1,16 +1,20 @@
-//! A janela: o papel impresso, com rolagem.
+//! A janela: o papel impresso, com rolagem, e os controles por cima.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use rune::{Color, Cx, El, GrowthSpec, Pixels, ScrollSpec, col, el, text};
+use rune::{Color, Cx, El, GrowthSpec, Pixels, ScrollSpec, col, el};
 
 use crate::State;
+use crate::controles;
 use crate::papel::{Conteudo, Trecho};
 
 /// Tamanho de um ponto impresso na tela. Um trecho cheio dá uma altura inteira (168), o que evita
 /// riscos entre uma imagem e outra.
 const ESCALA: f32 = 0.7;
+/// A chave do elemento que rola.
+pub const ROLAGEM: &str = "rolagem";
+
 const ALTURA_DO_CORTE: f32 = 12.0;
 /// Mais que isso, as imagens que saíram da tela são descartadas.
 const MAXIMO_DE_IMAGENS: usize = 64;
@@ -36,32 +40,31 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
         )
         .virtual_row_heights(|s: &State, i| altura(s, &s.papel.trechos()[i]));
     let rolagem = col()
-        .key("rolagem")
+        .key(ROLAGEM)
         .w_full()
         .shrink()
         .scroll(ScrollSpec::stick_bottom())
         .child(papel);
-    let mut janela = col().w_full().h_full().fill(cor("#24262A"));
-    if let Some(aviso) = &s.aviso {
-        janela = janela.child(
-            col()
-                .key("aviso")
-                .role("alert")
-                .w_full()
-                .padding(16.0)
-                .fill(cor("#FFD84D"))
-                .child(text(aviso).w_full().wrap().color(cor("#231C00"))),
-        );
-    }
     // Com pouco papel, ele fica encostado embaixo, de onde sai.
-    janela.child(
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .justify_end()
-            .child(rolagem),
-    )
+    let mut janela = col()
+        .key("janela")
+        .w_full()
+        .h_full()
+        .justify_end()
+        .fill(cor("#24262A"))
+        .hover_group()
+        .on_hover_change(|s: &mut State, dentro, _| s.menu_aberto &= dentro)
+        .child(rolagem);
+    if let Some(aviso) = &s.aviso {
+        janela = janela.child(controles::aviso(aviso));
+    }
+    janela = janela
+        .child(controles::barra(s))
+        .child(controles::botoes(s));
+    if s.menu_aberto {
+        janela = janela.child(controles::menu(s));
+    }
+    janela.children(controles::bordas())
 }
 
 fn desenhar(s: &State, i: usize) -> El {
@@ -126,7 +129,7 @@ fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
     imagem
 }
 
-fn cor(hex: &str) -> Color {
+pub fn cor(hex: &str) -> Color {
     rune::color::hex(hex).expect("cor válida")
 }
 
@@ -151,7 +154,12 @@ mod tests {
     }
 
     fn abrir() -> Runtime<State> {
-        let mut rt = Runtime::new(State::novo(), view, JANELA, Env::new(true, 1.0));
+        let mut rt = Runtime::new(
+            State::novo(|| unreachable!()),
+            view,
+            JANELA,
+            Env::new(true, 1.0),
+        );
         esperar(&mut rt);
         rt
     }

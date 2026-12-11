@@ -64,6 +64,10 @@ impl Papel {
         }
     }
 
+    pub fn avancar_linha(&mut self) {
+        self.avancar(self.modelo.altura_da_linha);
+    }
+
     fn bytes_por_linha(&self) -> usize {
         self.modelo.impressao / 8
     }

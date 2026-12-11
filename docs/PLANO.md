@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: etapa 1 pronta. A próxima é a 2.
+Situação: etapas 1 e 2 prontas. A próxima é a 3.
 
 ## A janela
 
@@ -22,8 +22,8 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 └──┴────────────────┴──┘      └──┴────────────────┴──┘  o papel sai pela borda de baixo
 ```
 
-- **Janela sem moldura.** A barra do topo aparece com o mouse e serve para mover e fechar. Até a
-  etapa 2 criar essa barra, a janela mantém a moldura do sistema: sem ela não haveria como fechar.
+- **Janela sem moldura.** A barra do topo aparece com o mouse e serve para mover e fechar. As bordas
+  redimensionam.
 - **Rolagem.** O cupom mais novo fica embaixo e a janela o acompanha. Se você rolar para cima para
   ver o histórico, ela para de acompanhar até você voltar ao fim.
 - **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
@@ -44,10 +44,12 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | Módulo | Responsabilidade |
 |---|---|
 | `src/modelo.rs` | Dados de cada impressora: largura em pontos, fontes, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
-| `src/servidor.rs` | Abre a porta, atende uma conexão por vez, entrega os bytes. |
+| `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, entrega os bytes. |
 | `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
-| `src/view.rs` | Desenha o papel e os botões. |
+| `src/view.rs` | Desenha o papel e a rolagem. |
+| `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
+| `src/main.rs` | Junta tudo: liga, desliga e leva os bytes do servidor até o papel. |
 
 Decisões:
 
@@ -114,7 +116,7 @@ Cada uma termina com algo que dá para usar.
 1. **Imprimir pelo driver (pronta).** Servidor, imagem (normal e comprimida), corte e a janela com rolagem.
    *Pronto quando:* um cupom enviado pelo CUPS aparece inteiro, e a amostra padrão gera exatamente
    os pontos que o driver enviou.
-2. **Botões e menu.** Avançar, Cortar, Desligar, menu de modelo, aviso de porta ocupada.
+2. **Botões e menu (pronta).** Avançar, Cortar, Desligar, menu de modelo, aviso de porta ocupada.
    *Pronto quando:* com a impressora desligada a conexão é recusada, e ao religar volta a imprimir.
 3. **Texto.** Fontes 12×24 e 9×17, acentos, negrito, sublinhado, tamanhos, alinhamento.
    *Pronto quando:* um cupom de 48 colunas com acentos sai alinhado.
@@ -130,6 +132,8 @@ Cada uma termina com algo que dá para usar.
 - **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
   corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
   O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9.
+- **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
+  nas impressoras ESC/POS.
 - **Fonte dos caracteres.** A original da Elgin não é pública. A candidata é a Terminus, livre, em
   12×24. Falta conferir se ela cobre todos os códigos de página.
 - **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,

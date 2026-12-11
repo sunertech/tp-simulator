@@ -2,7 +2,8 @@
 
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
 
-Hoje imprime o que vem pelo driver da Elgin i9. Texto enviado direto, sem driver, e a Bematech
+Hoje imprime o que vem pelo driver da Elgin i9, e tem botões para avançar e cortar o papel e para
+desligar a impressora. Texto enviado direto, sem driver, e a Bematech
 MP-4200 TH ainda virão: veja o [plano](docs/PLANO.md).
 
 ## Rodar
@@ -18,6 +19,9 @@ Se a porta 9100 estiver ocupada (o Flutter DevTools costuma usá-la), escolha ou
 ```sh
 cargo run -- --listen 127.0.0.2:9100
 ```
+
+Os botões aparecem com o mouse sobre a janela. Ela não tem moldura: arraste a barra do topo para
+movê-la.
 
 ## Imprimir
 
