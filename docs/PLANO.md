@@ -1,0 +1,137 @@
+# Plano do TPSimulator
+
+Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como se fosse uma
+impressora real, e a janela mostra o cupom saindo. Feito em Rust com
+[rune](https://github.com/anomalyco/rune).
+
+Situação: projeto inicializado, nada implementado.
+
+## A janela
+
+Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
+
+```text
+ em repouso                    com o mouse sobre a janela
+┌──────────────────────┐      ┌──────────────────────┐
+│  ┌────────────────┐  │      │ Elgin i9 ▾  ● 9100  ✕│  menu de modelo, estado, fechar
+│  │ cupom anterior │  │      │  ┌────────────────┐  │
+│  └──────┐ ┌───────┘  │      │  │ cupom anterior │  │
+│  ┌──────┘ └───────┐  │      │  └──────┐ ┌───────┘  │  corte parcial: um ponto preso
+│  │ cupom atual    │  │      │  ┌──────┘ └───────┐  │
+│  │                │  │      │ [Avançar Cortar Desligar]
+└──┴────────────────┴──┘      └──┴────────────────┴──┘  o papel sai pela borda de baixo
+```
+
+- **Janela sem moldura.** A barra do topo aparece com o mouse e serve para mover e fechar.
+- **Rolagem.** O cupom mais novo fica embaixo e a janela o acompanha. Se você rolar para cima para
+  ver o histórico, ela para de acompanhar até você voltar ao fim.
+- **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
+- **Cortar.** Separa o cupom atual e começa outro.
+- **Desligar.** Fecha a porta 9100: quem tentar imprimir recebe conexão recusada. O papel impresso
+  continua na tela. O botão vira "Ligar".
+- **Menu de modelo.** Elgin i9 ativo; Bematech MP-4200 TH aparece desabilitado até a etapa 5.
+- **Porta ocupada.** É o único aviso que aparece sem o mouse, porque sem ele nada imprimiria e não
+  haveria explicação.
+
+## Como funciona por dentro
+
+```text
+programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ──comandos──▶ papel ──▶ janela
+                       (thread)            ESC/POS                     (pontos)   (rune)
+```
+
+| Módulo | Responsabilidade |
+|---|---|
+| `src/modelo.rs` | Dados de cada impressora: largura em pontos, fontes, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
+| `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, entrega os bytes. |
+| `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
+| `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
+| `src/view.rs` | Desenha o papel e os botões. |
+
+Decisões:
+
+- **Os bytes chegam em pedaços.** Um comando pode vir dividido entre dois pacotes, então o
+  interpretador guarda o que falta. Se a conexão cair no meio de um comando, ele é descartado, para
+  não engolir o início do próximo cupom.
+- **A configuração sobrevive entre conexões.** O driver da i9 não envia `ESC @` (reiniciar) no
+  começo do trabalho. Negrito deixado ligado por um programa afeta o cupom seguinte, como na
+  impressora real.
+- **Comando desconhecido vai para o log** em hexadecimal, sem travar a impressão.
+- **Histórico em memória**, enquanto o programa estiver aberto. 1 metro de papel ocupa cerca de
+  0,6 MB, e só o trecho visível vira imagem.
+- **Servidor com a biblioteca padrão**, sem tokio: é uma porta e uma conexão por vez.
+
+## O que a Elgin i9 precisa entender
+
+Especificações do [manual da i9 Full](https://www.dicomp.com.br/downloads/materiais_apoio/datasheet/33953-2.pdf):
+
+| Item | Valor |
+|---|---|
+| Resolução | 203 dpi (8 pontos/mm) |
+| Largura de impressão | 72 mm = 576 pontos, em papel de 80 mm |
+| Fontes | 12×24 (48 colunas), 9×17 (64 colunas), 9×24 |
+| Corte | guilhotina, parcial |
+| Códigos de página | PC437, Katakana, PC850, PC860, PC863, PC865, WPC1252, PC852, PC858, KU42, TIS11, TIS18, PC720 |
+| Código de barras | UPC-A, UPC-E, EAN-8, EAN-13, Code 39, ITF, Code 128, Code 93, PDF417, QR Code |
+
+O manual diz "14 páginas de códigos" e lista 13.
+
+### Comandos que o driver do Linux envia
+
+Obtidos rodando o driver instalado nesta máquina (`elgin/i9.ppd` 1.2.5, filtro `rastertohprt`). Ele
+transforma tudo em imagem, então este conjunto pequeno já basta para imprimir pelo CUPS:
+
+| Comando | Bytes | Função |
+|---|---|---|
+| `GS v 0`, modo 0 | `1D 76 30 00` | Faixa de imagem |
+| `GS v 0`, modo 32 | `1D 76 30 20` | Faixa comprimida (PackBits). Fora do padrão Epson. |
+| `GS V 66 0` | `1D 56 42 00` | Avança até a guilhotina e corta |
+| `ESC p` | `1B 70` | Abre a gaveta; também aciona o bip externo |
+| `ESC ( A` | `1B 28 41` | Bip interno |
+| `GS ( L` | `1D 28 4C` | Imprime o logo gravado na impressora |
+| `ESC a` | `1B 61` | Alinhamento (em volta do logo) |
+
+No modo comprimido o driver perde os últimos pontos de algumas linhas. O erro é dele, e o simulador
+deve mostrá-lo.
+
+Amostras reais, para os testes, em `tests/fixtures/elgin-i9/`. Para gerar outra:
+
+```sh
+/usr/sbin/cupsfilter -p /usr/share/cups/model/elgin/i9.ppd -m printer/foo -e arquivo.txt > saida.bin
+```
+
+### Comandos que os programas enviam direto
+
+Sistemas de PDV costumam pular o driver e enviar texto: fonte, negrito, tamanho, alinhamento,
+código de página, códigos de barras, QR Code e consulta de estado (`DLE EOT`). É a etapa 4.
+
+## Etapas
+
+Cada uma termina com algo que dá para usar.
+
+1. **Imprimir pelo driver.** Servidor, imagem (normal e comprimida), corte e a janela com rolagem.
+   *Pronto quando:* um cupom enviado pelo CUPS aparece inteiro, e a amostra padrão gera exatamente
+   os pontos que o driver enviou.
+2. **Botões e menu.** Avançar, Cortar, Desligar, menu de modelo, aviso de porta ocupada.
+   *Pronto quando:* com a impressora desligada a conexão é recusada, e ao religar volta a imprimir.
+3. **Texto.** Fontes 12×24 e 9×17, acentos, negrito, sublinhado, tamanhos, alinhamento.
+   *Pronto quando:* um cupom de 48 colunas com acentos sai alinhado.
+4. **O resto do ESC/POS.** Códigos de barras, QR Code, logo gravado, consulta de estado.
+   *Pronto quando:* um QR Code impresso é lido pela câmera do celular.
+5. **Bematech MP-4200 TH.** Novo conjunto de dados em `modelo.rs` e os comandos próprios dela.
+
+## Pontos em aberto
+
+- **Porta 9100 ocupada.** Nesta máquina o Flutter DevTools usa `127.0.0.1:9100`, o que impede abrir
+  a porta em todos os endereços. Testado: `127.0.0.2:9100` funciona com ele aberto. Por isso o
+  simulador terá a opção `--listen endereço:porta`, com padrão `0.0.0.0:9100`, que aceita celular e
+  outros computadores da rede.
+- **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
+  corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
+  Precisa ser medida em uma i9.
+- **Fonte dos caracteres.** A original da Elgin não é pública. A candidata é a Terminus, livre, em
+  12×24. Falta conferir se ela cobre todos os códigos de página.
+- **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,
+  que não existe. Será preciso reinstalá-lo antes da etapa 5.
+- **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em
+  todas as linhas ao mesmo tempo.

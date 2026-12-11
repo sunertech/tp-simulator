@@ -1,0 +1,30 @@
+[package]
+name = "tpsimulator"
+version = "0.1.0"
+edition = "2024"
+description = "Simulador de impressora térmica de rede (porta 9100)"
+
+[features]
+hot = ["rune/hot"]
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+
+# O Cargo não herda [patch.crates-io] de dependências: mantenha a mesma URL e o mesmo rev do rune.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.rune-hot]
+inherits = "dev"
+debug = 0
+incremental = true

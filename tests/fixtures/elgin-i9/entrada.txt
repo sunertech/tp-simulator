@@ -1,0 +1,3 @@
+CUPOM DE TESTE
+Linha 2 acentuacao
+TOTAL 12,34
