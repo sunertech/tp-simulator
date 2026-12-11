@@ -34,6 +34,8 @@ pub struct Impressora {
     logos: HashMap<[u8; 2], Imagem>,
     /// O que enviar a quem está imprimindo.
     respostas: Vec<u8>,
+    /// As gavetas que abriram e a janela ainda não mostrou.
+    gavetas: Vec<u8>,
 }
 
 /// O que os comandos mudam. Dura até `ESC @` ou até desligar.
@@ -167,6 +169,7 @@ impl Impressora {
             pendente: Vec::new(),
             logos: HashMap::new(),
             respostas: Vec::new(),
+            gavetas: Vec::new(),
         }
     }
 
@@ -210,6 +213,11 @@ impl Impressora {
     /// O que falta enviar a quem está imprimindo.
     pub fn respostas(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.respostas)
+    }
+
+    /// As gavetas que abriram desde a última vez, 1 ou 2.
+    pub fn gavetas(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.gavetas)
     }
 
     /// Para onde estiver, e esquece o que faltava e a configuração. Liga de novo com o conjunto de
@@ -328,6 +336,7 @@ impl Impressora {
                 self.imprimir_figura(figura, codigo.modulo, altura);
             }
             Comando::Responder(bytes) => self.respostas.extend(bytes),
+            Comando::AbrirGaveta(n) => self.gavetas.push(n),
             Comando::Identificar(n) => self.identificar(n),
             Comando::Cortar => {
                 self.terminar_linha();
@@ -1327,6 +1336,20 @@ mod tests {
         assert_eq!(respostas(b"\x1Da\xFF"), [0x14, 0, 0, 0x0F]);
         assert_eq!(respostas(b"\x1DIB\x1DIC"), b"_Elgin\0_i9\0");
         assert_eq!(respostas(b"texto\n\x10\x04\x01"), b"");
+    }
+
+    #[test]
+    fn a_gaveta_abre_na_vez_dela() {
+        let mut impressora = Impressora::nova(&ELGIN_I9);
+        for comando in
+            Interpretador::default().receber(b"texto\n\x1Bp\x01\x19\x19\x1Bp\x00\x19\x19")
+        {
+            impressora.receber(comando);
+        }
+        assert!(impressora.gavetas().is_empty());
+        impressora.andar(usize::MAX);
+        assert_eq!(impressora.gavetas(), [2, 1]);
+        assert!(impressora.gavetas().is_empty(), "cada uma abre uma vez");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rune::{Color, El, Icon, Phase, ResizeEdge, Tx, col, el, icon, row, spacer, text};
+use rune::{Color, El, Icon, Phase, ResizeEdge, Transition, Tx, col, el, icon, row, spacer, text};
 
 use crate::State;
 use crate::escpos::Comando;
@@ -45,6 +45,11 @@ static ESCOLHIDO: Icon = Icon {
     name: "escolhido",
     view: 24.0,
     body: r#"<path d="M5 12L10 17L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static GAVETA: Icon = Icon {
+    name: "gaveta",
+    view: 24.0,
+    body: r#"<path d="M4 4H20V20H4ZM4 12H20M10 16H14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 static FECHAR: Icon = Icon {
     name: "fechar",
@@ -177,6 +182,36 @@ pub fn menu(s: &State) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .on_background_press(fechar_menu)
         .child(lista)
+}
+
+/// Que gaveta abriu. Aparece por um tempo, mesmo sem o mouse, abaixo da barra.
+pub fn gavetas(s: &State) -> Option<El> {
+    let aviso = match s.gavetas.map(|ate| ate.is_some()) {
+        [true, true] => "Gavetas 1 e 2 abriram",
+        [true, false] => "Gaveta 1 abriu",
+        [false, true] => "Gaveta 2 abriu",
+        [false, false] => return None,
+    };
+    let aviso = row()
+        .key("gaveta")
+        .role("status")
+        .h(44.0)
+        .px(16.0)
+        .gap(10.0)
+        .items_center()
+        .radius(22.0)
+        .fill(cor(FUNDO))
+        .child(icon(&GAVETA, 18.0).color(cor(AMARELO)))
+        .child(text(aviso).key("gaveta-texto").color(cor(BRANCO)));
+    // Desce um pouco ao aparecer e sobe ao sumir.
+    Some(
+        row()
+            .key("gavetas")
+            .pin(Some(0.0), Some(ALTURA_DA_BARRA + 12.0), Some(0.0), None)
+            .justify_center()
+            .transition(Transition::offset(0.0, -12.0).combined(Transition::opacity()))
+            .child(aviso),
+    )
 }
 
 /// Por que a impressora não ligou. Aparece mesmo sem o mouse, abaixo da barra.
@@ -468,6 +503,26 @@ mod tests {
             esperar(&mut rt, 1.0);
             assert!(elemento(&rt, "menu").is_none(), "jeito {i} de fechar");
         }
+    }
+
+    #[test]
+    fn avisa_que_a_gaveta_abriu_e_depois_some() {
+        let mut rt = abrir();
+        assert!(elemento(&rt, "gaveta").is_none());
+        rt.state.impressora.receber(Comando::AbrirGaveta(2));
+        esperar(&mut rt, 1.0);
+        let texto = |rt: &Janela| elemento(rt, "gaveta-texto").and_then(|e| e.text);
+        // Sem o mouse sobre a janela.
+        assert_eq!(opacidade(&rt, "gavetas"), 1.0);
+        assert_eq!(texto(&rt).as_deref(), Some("Gaveta 2 abriu"));
+        rt.state.impressora.receber(Comando::AbrirGaveta(1));
+        esperar(&mut rt, 1.0);
+        assert_eq!(texto(&rt).as_deref(), Some("Gavetas 1 e 2 abriram"));
+        // A 2 abriu antes e sai antes.
+        esperar(&mut rt, 2.5);
+        assert_eq!(texto(&rt).as_deref(), Some("Gaveta 1 abriu"));
+        esperar(&mut rt, 2.0);
+        assert!(elemento(&rt, "gaveta").is_none());
     }
 
     #[test]

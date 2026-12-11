@@ -191,6 +191,9 @@ pub fn executar(c: Vec<u8>, saida: &mut Vec<Comando>, conjunto: &'static Conjunt
         }
         // O ESC i e o ESC w cortam tudo; o ESC m deixa um ponto preso.
         [ESC, b'i' | b'w' | b'm'] => Comando::Cortar,
+        // O parâmetro é o tempo do pulso.
+        [ESC, b'v', _] => Comando::AbrirGaveta(1),
+        [ESC, 0x80, _] => Comando::AbrirGaveta(2),
         [ESC, b'@'] => Comando::Reiniciar,
         // Intensidade (obsoleto), teclas do painel e sensor: nada muda no simulador.
         [ESC, b'N' | b'y' | b'b', _] => return Estado::Livre,

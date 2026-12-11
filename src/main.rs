@@ -28,6 +28,9 @@ use crate::impressora::Impressora;
 use crate::modelo::{ELGIN_I9, Modelo};
 use crate::servidor::{Evento, Servidor};
 
+/// Por quanto tempo a janela avisa que uma gaveta abriu.
+const AVISO_DA_GAVETA: f64 = 4.0;
+
 pub struct State {
     interpretador: Interpretador,
     pub impressora: Impressora,
@@ -40,6 +43,8 @@ pub struct State {
     /// Por que a impressora não ligou.
     pub aviso: Option<String>,
     pub menu_aberto: bool,
+    /// Até quando a janela mostra que a gaveta 1 e a 2 abriram.
+    pub gavetas: [Option<f64>; 2],
 }
 
 impl State {
@@ -53,6 +58,7 @@ impl State {
             servidor: None,
             aviso: None,
             menu_aberto: false,
+            gavetas: [None; 2],
         }
     }
 
@@ -123,7 +129,26 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     {
         servidor.responder(&respostas);
     }
-    faltam < linhas
+    mostrar_gavetas(s, agora, tx) || faltam < linhas
+}
+
+/// Avisa que uma gaveta abriu, e tira o aviso depois de um tempo. Devolve se mudou alguma coisa.
+fn mostrar_gavetas(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
+    let mut mudou = false;
+    for n in s.impressora.gavetas() {
+        s.gavetas[usize::from(n - 1)] = Some(agora + AVISO_DA_GAVETA);
+        mudou = true;
+    }
+    for ate in &mut s.gavetas {
+        if ate.is_some_and(|ate| ate <= agora) {
+            *ate = None;
+            mudou = true;
+        }
+    }
+    if let Some(ate) = s.gavetas.iter().flatten().min_by(|a, b| a.total_cmp(b)) {
+        tx.wake_after(Duration::from_secs_f64(ate - agora));
+    }
+    mudou
 }
 
 fn main() {

@@ -33,8 +33,9 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
   continua na tela. O botão vira "Ligar".
 - **Menu de modelo.** Elgin i9 ou Bematech MP-4200 TH. Trocar é como desligar uma impressora e
   ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
-- **Porta ocupada.** É o único aviso que aparece sem o mouse, porque sem ele nada imprimiria e não
-  haveria explicação.
+- **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
+- **Gaveta.** Quando o programa abre a gaveta 1 ou a 2, a janela avisa por 4 segundos, também sem o
+  mouse. É a única forma de ver que o comando chegou.
 
 ## Como funciona por dentro
 
@@ -133,6 +134,7 @@ seguem o padrão ESC/POS da Epson:
 | `HT`, `ESC D`, `ESC $`, `ESC \` | Tabulação e posição na linha |
 | `LF`, `ESC d`, `ESC J`, `ESC 2`, `ESC 3`, `ESC SP` | Avanço do papel, espaço entre linhas e entre letras |
 | `GS V`, `ESC i`, `ESC m` | Corte |
+| `ESC p`, `DLE DC4` | Abre a gaveta 1 (pino 2) ou a 2 (pino 5) |
 | `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: UPC-A, UPC-E, EAN-13, EAN-8, Code 39, ITF, Codabar, Code 93 e Code 128 |
 | `GS ( k` | QR Code e PDF417 |
 | `ESC *`, `GS ( L`, `GS 8 L` | Imagem |
@@ -221,6 +223,7 @@ zcat /opt/bematech/ppds/MP4200_80mm.ppd.gz | grep -v bemafilters.sh > mp4200-ras
 | `CR`, `ESC z` | Com `ESC z 1`, o `CR` também avança uma linha |
 | `CAN`, `STX` | Apaga a linha que ainda não saiu |
 | `ESC i`, `ESC w`, `ESC m` | Corte |
+| `ESC v`, `ESC 80h` | Abre a gaveta 1 ou a 2 |
 | `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: os do ESC/POS e mais ISBN, MSI e Plessey. Também QR Code e PDF417. |
 | `ESC K`, `ESC *`, `GS v 0`, `FS q`, `FS p`, `GS *`, `GS /` | Imagem e logo gravado |
 | `ENQ`, `GS F8`, `GS F9 '` | Consulta de estado e de informações da impressora |

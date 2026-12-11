@@ -58,6 +58,9 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
     if let Some(aviso) = &s.aviso {
         janela = janela.child(controles::aviso(aviso));
     }
+    if let Some(gavetas) = controles::gavetas(s) {
+        janela = janela.child(gavetas);
+    }
     janela = janela
         .child(controles::barra(s))
         .child(controles::botoes(s));

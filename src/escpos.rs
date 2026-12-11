@@ -164,6 +164,8 @@ pub enum Comando {
     Cortar,
     /// Avança até a guilhotina, mais estes pontos, e corta.
     AvancarECortar(usize),
+    /// Abre a gaveta 1 (pino 2 do conector) ou a 2 (pino 5).
+    AbrirGaveta(u8),
     /// Comando ainda sem efeito.
     Ignorado(Vec<u8>),
 }
@@ -535,6 +537,9 @@ fn executar(
         },
         // O servidor já respondeu.
         [DLE, 0x04, _] => return Estado::Livre,
+        [ESC, b'p', m @ (0 | 1 | b'0' | b'1'), _, _] | [DLE, 0x14, 1, m @ (0 | 1), _] => {
+            Comando::AbrirGaveta(1 + (m & 1))
+        }
         // Com papel, e com a gaveta fechada.
         [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
         [GS, b'r', 2 | b'2'] => Comando::Responder(&[1]),
@@ -805,11 +810,38 @@ mod tests {
     fn gaveta_e_bip_nao_estragam_a_imagem() {
         let (normal, com_extras) = (ler(PADRAO), ler(GAVETA_E_BIP));
         assert_eq!(linhas(&normal), linhas(&com_extras));
+        // O bip é ignorado.
         let ignorados = com_extras
             .iter()
             .filter(|c| matches!(c, Comando::Ignorado(_)));
-        assert_eq!(ignorados.count(), 2);
+        assert_eq!(ignorados.count(), 1);
+        assert_eq!(com_extras[1], Comando::AbrirGaveta(1));
         assert!(!com_extras.iter().any(|c| matches!(c, Comando::Texto(_))));
+    }
+
+    #[test]
+    fn abre_as_duas_gavetas() {
+        let gavetas = [
+            (&b"\x1Bp\x00\x19\x19"[..], 1),
+            (b"\x1Bp0\x19\x19", 1),
+            (b"\x1Bp\x01\x19\x19", 2),
+            (b"\x1Bp1\x19\x19", 2),
+            // Em tempo real, como o padrão da Epson.
+            (b"\x10\x14\x01\x00\x01", 1),
+            (b"\x10\x14\x01\x01\x01", 2),
+        ];
+        for (bytes, gaveta) in gavetas {
+            assert_eq!(ler(bytes), [Comando::AbrirGaveta(gaveta)], "{bytes:02X?}");
+        }
+        assert!(matches!(
+            ler(b"\x1Bp\x02\x19\x19")[..],
+            [Comando::Ignorado(_)]
+        ));
+        // No ESC/Bema, um comando para cada gaveta, com o tempo do pulso.
+        assert_eq!(
+            na_bematech(b"\x1Bv\x78\x1B\x80\x40"),
+            [Comando::AbrirGaveta(1), Comando::AbrirGaveta(2)]
+        );
     }
 
     #[test]
@@ -994,15 +1026,14 @@ mod tests {
         assert_eq!(conta(|c| *c == Comando::AvancarPontos(24)), 30);
         assert_eq!(conta(|c| *c == Comando::AvancarPontos(12)), 2);
         let fim = &comandos[comandos.len() - 5..];
-        let gaveta = |c: &[u8]| Comando::Ignorado(c.to_vec());
         assert_eq!(
             fim,
             [
                 Comando::AvancarLinhas(1),
                 Comando::AvancarLinhas(1),
                 Comando::AvancarECortar(1),
-                gaveta(b"\x1Bp033"),
-                gaveta(b"\x1Bp133"),
+                Comando::AbrirGaveta(1),
+                Comando::AbrirGaveta(2),
             ]
         );
         assert!(!comandos.iter().any(|c| matches!(c, Comando::Texto(_))));
