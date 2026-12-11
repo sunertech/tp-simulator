@@ -2,9 +2,9 @@
 
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
 
-Hoje simula a Elgin i9: imprime o que vem pelo driver e o texto que um sistema de PDV envia direto,
-com acentos, e tem botões para avançar e cortar o papel e para desligar a impressora. Códigos de
-barras, QR Code e a Bematech MP-4200 TH ainda virão: veja o [plano](docs/PLANO.md).
+Hoje simula a Elgin i9: imprime o que vem pelo driver e o que um sistema de PDV envia direto (texto,
+códigos de barras, QR Code, imagens), e tem botões para avançar e cortar o papel e para desligar a
+impressora. A Bematech MP-4200 TH ainda virá: veja o [plano](docs/PLANO.md).
 
 ## Rodar
 
@@ -27,10 +27,11 @@ movê-la.
 
 ### Direto, sem driver
 
-É como a maioria dos sistemas de PDV imprime. Para testar com um cupom de exemplo:
+É como a maioria dos sistemas de PDV imprime. Para testar com os cupons de exemplo:
 
 ```sh
 nc -N 127.0.0.1 9100 < tests/fixtures/texto/cupom.bin
+nc -N 127.0.0.1 9100 < tests/fixtures/texto/codigos.bin   # códigos de barras e QR Code
 ```
 
 ### Pelo driver

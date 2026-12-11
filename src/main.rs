@@ -2,9 +2,12 @@
 
 #![forbid(unsafe_code)]
 
+mod barras;
+mod codigos;
 mod controles;
 mod escpos;
 mod fonte;
+mod imagem;
 mod impressora;
 mod modelo;
 mod pagina;
@@ -104,6 +107,12 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
                 break;
             }
         }
+    }
+    let respostas = s.impressora.respostas();
+    if !respostas.is_empty()
+        && let Some(servidor) = &s.servidor
+    {
+        servidor.responder(&respostas);
     }
     faltam < linhas
 }

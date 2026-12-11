@@ -8,6 +8,7 @@ description = "Simulador de impressora térmica de rede (porta 9100)"
 hot = ["rune/hot"]
 
 [dependencies]
+qrcodegen = "1.8.0"
 rune = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
 
 # O Cargo não herda [patch.crates-io] de dependências: mantenha a mesma URL e o mesmo rev do rune.

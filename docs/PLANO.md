@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: etapas 1 a 3 prontas. A próxima é a 4.
+Situação: etapas 1 a 4 prontas. A próxima é a 5.
 
 ## A janela
 
@@ -50,6 +50,9 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | `src/impressora.rs` | Executa os comandos: guarda a configuração (fonte, alinhamento...), monta cada linha e a imprime no papel. |
 | `src/fonte.rs` | O desenho das letras, lido de [`fontes/`](../fontes/LEIAME.md). |
 | `src/pagina.rs` | Códigos de página: que letra cada byte significa. |
+| `src/barras.rs` | Códigos de barras. |
+| `src/codigos.rs` | QR Code e PDF417. |
+| `src/imagem.rs` | Imagens que saem no meio da linha e logos gravados. |
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
@@ -127,13 +130,24 @@ seguem o padrão ESC/POS da Epson:
 | `HT`, `ESC D`, `ESC $`, `ESC \` | Tabulação e posição na linha |
 | `LF`, `ESC d`, `ESC J`, `ESC 2`, `ESC 3`, `ESC SP` | Avanço do papel, espaço entre linhas e entre letras |
 | `GS V`, `ESC i`, `ESC m` | Corte |
+| `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: UPC-A, UPC-E, EAN-13, EAN-8, Code 39, ITF, Codabar, Code 93 e Code 128 |
+| `GS ( k` | QR Code e PDF417 |
+| `ESC *`, `GS ( L`, `GS 8 L` | Imagem |
+| `GS ( L`, `FS q`, `FS p`, `GS *`, `GS /` | Grava e imprime logo |
+| `DLE EOT`, `GS r`, `GS a`, `ESC v`, `GS I` | Consulta de estado e de modelo |
 | `ESC @` | Volta à configuração inicial |
 
 Uma linha só aparece no papel quando termina: um programa que não envia o `LF` final não vê a última
 linha, como na impressora real.
 
-Os demais (códigos de barras, QR Code, imagem `ESC *`, consulta de estado) ainda são ignorados, sem
-que os dados deles saiam como texto.
+A impressora responde sempre que está ligada e com papel. Ao `DLE EOT` ela responde na hora, mesmo
+imprimindo; às outras consultas, quando chega a vez delas.
+
+Um código que não cabe na largura do papel, ou com dados inválidos, não sai, e o log diz o motivo.
+
+Os demais comandos são ignorados, sem que os dados deles saiam como texto. Os mais prováveis de
+fazer falta: modo página (`ESC L`), texto girado (`ESC V`), acentos por país (`ESC R`) e os códigos
+GS1 e Aztec.
 
 ## Etapas
 
@@ -146,7 +160,7 @@ Cada uma termina com algo que dá para usar.
    *Pronto quando:* com a impressora desligada a conexão é recusada, e ao religar volta a imprimir.
 3. **Texto (pronta).** Fontes 12×24 e 9×17, acentos, negrito, sublinhado, tamanhos, alinhamento.
    *Pronto quando:* um cupom de 48 colunas com acentos sai alinhado.
-4. **O resto do ESC/POS.** Códigos de barras, QR Code, imagem `ESC *`, logo gravado, consulta de
+4. **O resto do ESC/POS (pronta).** Códigos de barras, QR Code, imagem `ESC *`, logo gravado, consulta de
    estado.
    *Pronto quando:* um QR Code impresso é lido pela câmera do celular.
 5. **Bematech MP-4200 TH.** Novo conjunto de dados em `modelo.rs` e os comandos próprios dela.
@@ -167,6 +181,13 @@ Cada uma termina com algo que dá para usar.
 - **Códigos de página.** Os números do `ESC t` são os da Epson: o manual da i9 lista as páginas na
   mesma ordem, mas sem números, e não diz qual é a padrão. Convém conferir em uma i9. Faltam a
   japonesa (Katakana), as tailandesas (KU42, TIS11, TIS18) e a árabe (PC720).
+- **Respostas de estado.** Os valores são os da Epson. Um programa que confira a resposta de uma i9
+  byte a byte pode estranhar; convém comparar com uma.
+- **Code 128.** Segue o padrão: os dados precisam começar com `{A`, `{B` ou `{C`. Falta conferir se
+  a i9 aceita sem.
+- **Códigos pequenos.** Com módulo de 2 pontos, um QR Code ou código de barras pode não ser lido na
+  tela em tamanho normal. No papel seria.
+- **Logos gravados** somem ao fechar o programa. Na impressora real ficam.
 - **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,
   que não existe. Será preciso reinstalá-lo antes da etapa 5.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em

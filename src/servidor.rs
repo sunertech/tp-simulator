@@ -1,6 +1,6 @@
 //! Recebe as impressões pela rede.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,6 +9,9 @@ use std::time::Duration;
 
 /// Um programa que trava com a conexão aberta não pode prender a impressora para sempre.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(60);
+
+/// Quem consulta a impressora e não lê a resposta não pode travá-la.
+const ESPERA_PARA_RESPONDER: Duration = Duration::from_millis(200);
 
 /// Quem envia mais rápido do que a impressora imprime espera quando isto enche. Na i9 são 128 KB.
 const PACOTE: usize = 64 * 1024;
@@ -83,6 +86,15 @@ impl Servidor {
     pub fn receber(&self) -> Option<Evento> {
         self.eventos.as_ref()?.try_recv().ok()
     }
+
+    /// Envia bytes a quem está imprimindo.
+    pub fn responder(&self, bytes: &[u8]) {
+        if let Some(mut conexao) = trancar(&self.situacao).conexao.as_ref()
+            && conexao.write_all(bytes).is_err()
+        {
+            conexao.shutdown(Shutdown::Both).ok();
+        }
+    }
 }
 
 impl Drop for Servidor {
@@ -117,19 +129,41 @@ fn trancar(situacao: &Mutex<Situacao>) -> MutexGuard<'_, Situacao> {
 
 fn atender(mut conexao: TcpStream, entregar: &impl Fn(Evento) -> bool) -> io::Result<()> {
     conexao.set_read_timeout(Some(ESPERA_MAXIMA))?;
+    conexao.set_write_timeout(Some(ESPERA_PARA_RESPONDER))?;
     let mut bytes = vec![0; PACOTE];
+    let mut ultimos = [0; 2];
     loop {
         let n = conexao.read(&mut bytes)?;
+        let estados: Vec<u8> = bytes[..n]
+            .iter()
+            .filter_map(|b| estado(&mut ultimos, *b))
+            .collect();
+        conexao.write_all(&estados)?;
         if n == 0 || !entregar(Evento::Dados(bytes[..n].to_vec())) {
             return Ok(());
         }
     }
 }
 
+/// A resposta a uma consulta de estado (`DLE EOT`), quando chega o último byte dela.
+///
+/// Como na impressora real, vale na hora em que chega, mesmo com cupons na fila ou no meio de outro
+/// comando. É por isso que não passa pelo interpretador.
+fn estado(ultimos: &mut [u8; 2], byte: u8) -> Option<u8> {
+    let consulta = *ultimos == [0x10, 0x04];
+    *ultimos = [ultimos[1], byte];
+    match byte {
+        // Ligada, e com a gaveta fechada.
+        1 if consulta => Some(0x16),
+        // Tampa fechada, sem erros e com papel.
+        2..=4 if consulta => Some(0x12),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use std::time::Instant;
 
     const ESPERA: Duration = Duration::from_secs(5);
@@ -222,5 +256,23 @@ mod tests {
         let inicio = Instant::now();
         drop(servidor);
         assert!(inicio.elapsed() < ESPERA);
+    }
+
+    #[test]
+    fn responde_o_estado_mesmo_sem_ninguem_imprimindo() {
+        let servidor = Servidor::abrir("127.0.0.1:0", || {}).unwrap();
+        let mut programa = TcpStream::connect(servidor.endereco()).unwrap();
+        programa.set_read_timeout(Some(ESPERA)).unwrap();
+        programa.write_all(b"cupom\x10\x04\x01\x10\x04").unwrap();
+        programa.write_all(b"\x04\x10\x04\x09\x10\x05\x01").unwrap();
+        let mut resposta = [0; 2];
+        programa.read_exact(&mut resposta).unwrap();
+        assert_eq!(resposta, [0x16, 0x12]);
+
+        // E o que a impressora responde depois.
+        servidor.responder(b"_Elgin\0");
+        let mut resposta = [0; 7];
+        programa.read_exact(&mut resposta).unwrap();
+        assert_eq!(&resposta, b"_Elgin\0");
     }
 }

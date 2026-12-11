@@ -1,15 +1,21 @@
 //! Executa os comandos: guarda a configuração, monta cada linha e a imprime no papel.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
+use crate::barras::{Barras, Tipo};
+use crate::codigos::{Figura, Pdf417, Qr};
 use crate::escpos::{Alinhamento, Comando, Fonte};
 use crate::fonte::Desenho;
+use crate::imagem::{self, Imagem};
 use crate::modelo::Modelo;
 use crate::pagina;
 use crate::papel::Papel;
 
 /// O papel não anda mais que isso (1 m) de uma vez.
 const AVANCO_MAXIMO: usize = 8_000;
+
+/// Como cada logo tem até 1 MB, isto limita a memória que ocupam.
+const MAXIMO_DE_LOGOS: usize = 64;
 
 pub struct Impressora {
     modelo: &'static Modelo,
@@ -18,6 +24,10 @@ pub struct Impressora {
     papel: Papel,
     config: Config,
     linha: Linha,
+    /// Ficam gravados mesmo ao desligar.
+    logos: HashMap<[u8; 2], Imagem>,
+    /// O que enviar a quem está imprimindo.
+    respostas: Vec<u8>,
 }
 
 /// O que os comandos mudam. Dura até `ESC @` ou até desligar.
@@ -37,6 +47,13 @@ struct Config {
     area: usize,
     /// Em pontos, a partir da margem.
     tabulacoes: Vec<usize>,
+    altura_das_barras: usize,
+    modulo_das_barras: usize,
+    legenda_acima: bool,
+    legenda_abaixo: bool,
+    fonte_da_legenda: Fonte,
+    qr: Qr,
+    pdf417: Pdf417,
 }
 
 impl Config {
@@ -56,6 +73,13 @@ impl Config {
             area: modelo.impressao,
             // A cada 8 letras.
             tabulacoes: (1..).map(|n| n * 8 * 12).take(32).collect(),
+            altura_das_barras: 162,
+            modulo_das_barras: 3,
+            legenda_acima: false,
+            legenda_abaixo: false,
+            fonte_da_legenda: Fonte::default(),
+            qr: Qr::default(),
+            pdf417: Pdf417::default(),
         }
     }
 
@@ -72,6 +96,8 @@ impl Impressora {
             papel: Papel::novo(modelo),
             config: Config::padrao(modelo),
             linha: Linha::default(),
+            logos: HashMap::new(),
+            respostas: Vec::new(),
         }
     }
 
@@ -108,6 +134,11 @@ impl Impressora {
         andou
     }
 
+    /// O que falta enviar a quem está imprimindo.
+    pub fn respostas(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.respostas)
+    }
+
     /// Para onde estiver, e esquece o que faltava e a configuração.
     pub fn desligar(&mut self) {
         self.fila.clear();
@@ -139,7 +170,58 @@ impl Impressora {
             Comando::Linha {
                 pontos,
                 largura_dupla,
-            } => self.imprimir_imagem(&pontos, largura_dupla),
+            } => {
+                self.terminar_linha();
+                let escala = if largura_dupla { 2 } else { 1 };
+                self.imprimir_faixa(&pontos, pontos.len() * 8, escala);
+            }
+            Comando::ImagemNaLinha(imagem) => self.encaixar(&imagem),
+            Comando::GravarLogo(chave, imagem) => {
+                if self.logos.len() < MAXIMO_DE_LOGOS || self.logos.contains_key(&chave) {
+                    self.logos.insert(chave, imagem);
+                }
+            }
+            Comando::ImprimirLogo {
+                chave,
+                largura,
+                altura,
+            } => match self.logos.get(&chave) {
+                Some(logo) => {
+                    let logo = logo.ampliar(1, altura);
+                    self.terminar_linha();
+                    for linha in logo.linhas() {
+                        self.imprimir_faixa(linha, logo.largura, largura);
+                    }
+                }
+                None => eprintln!("logo {chave:02X?} não gravado"),
+            },
+            Comando::Barras { tipo, dados } => self.imprimir_barras(tipo, &dados),
+            Comando::AlturaDasBarras(pontos) => config.altura_das_barras = pontos,
+            Comando::ModuloDasBarras(pontos) => config.modulo_das_barras = pontos,
+            Comando::LegendaDasBarras { acima, abaixo } => {
+                (config.legenda_acima, config.legenda_abaixo) = (acima, abaixo);
+            }
+            Comando::FonteDaLegenda(fonte) => config.fonte_da_legenda = fonte,
+            Comando::ModuloDoQr(pontos) => config.qr.modulo = pontos,
+            Comando::CorrecaoDoQr(nivel) => config.qr.correcao = nivel,
+            Comando::DadosDoQr(dados) => config.qr.dados = dados,
+            Comando::ImprimirQr => {
+                let (figura, modulo) = (config.qr.gerar(), config.qr.modulo);
+                self.imprimir_figura(figura, modulo, modulo);
+            }
+            Comando::ColunasDoPdf417(n) => config.pdf417.colunas = n,
+            Comando::LinhasDoPdf417(n) => config.pdf417.linhas = n,
+            Comando::ModuloDoPdf417(pontos) => config.pdf417.modulo = pontos,
+            Comando::AlturaDoPdf417(modulos) => config.pdf417.altura = modulos,
+            Comando::CorrecaoDoPdf417(correcao) => config.pdf417.correcao = correcao,
+            Comando::DadosDoPdf417(dados) => config.pdf417.dados = dados,
+            Comando::ImprimirPdf417 => {
+                let figura = self.config.pdf417.gerar(self.area());
+                let (modulo, altura) = (self.config.pdf417.modulo, self.config.pdf417.altura);
+                self.imprimir_figura(figura, modulo, modulo * altura);
+            }
+            Comando::Responder(bytes) => self.respostas.extend(bytes),
+            Comando::Identificar(n) => self.identificar(n),
             Comando::Cortar => {
                 self.terminar_linha();
                 self.papel.cortar();
@@ -256,15 +338,109 @@ impl Impressora {
             .avancar(avanco.saturating_sub(linha.pontos.len()));
     }
 
-    fn imprimir_imagem(&mut self, pontos: &[u8], largura_dupla: bool) {
-        self.terminar_linha();
-        let escala = if largura_dupla { 2 } else { 1 };
+    /// Imprime uma linha de pontos, tantas vezes mais larga.
+    fn imprimir_faixa(&mut self, pontos: &[u8], largura: usize, escala: usize) {
         // O que passa da área se perde.
-        let largura = (pontos.len() * 8 * escala).min(self.area());
+        let largura = (largura * escala).min(self.area());
         let inicio = self.inicio(largura);
-        let preto = |x: &usize| pontos[x / escala / 8] & (0x80 >> (x / escala % 8)) != 0;
-        self.papel
-            .imprimir((0..largura).filter(preto).map(|x| inicio + x));
+        let pretos = (0..largura).filter(|x| imagem::preto(pontos, x / escala));
+        self.papel.imprimir(pretos.map(|x| inicio + x));
+    }
+
+    /// Põe a imagem na linha, depois do que já foi escrito.
+    fn encaixar(&mut self, imagem: &Imagem) {
+        let inicio = self.linha.x;
+        let largura = imagem.largura.min(self.area().saturating_sub(inicio));
+        for (y, pontos) in imagem.linhas().rev().enumerate() {
+            for x in (0..largura).filter(|x| imagem::preto(pontos, *x)) {
+                self.linha.ponto(inicio + x, y);
+            }
+            self.linha.reservar(y + 1);
+            self.linha.andar_ate(inicio + largura);
+        }
+    }
+
+    fn imprimir_barras(&mut self, tipo: Tipo, dados: &[u8]) {
+        let config = &self.config;
+        let Some(barras) = Barras::gerar(tipo, dados, config.modulo_das_barras) else {
+            eprintln!("código de barras {tipo:?} com dados inválidos: {dados:02X?}");
+            return;
+        };
+        let mut linha = Vec::new();
+        for (i, largura) in barras.larguras.iter().enumerate() {
+            linha.resize(linha.len() + largura, i % 2 == 0);
+        }
+        let largura = linha.len();
+        let legenda = self.escrever_legenda(&barras.legenda, largura);
+        let mut linhas = Vec::new();
+        if config.legenda_acima {
+            linhas.extend(legenda.iter().map(|l| (l.clone(), 1)));
+        }
+        linhas.push((linha, config.altura_das_barras));
+        if config.legenda_abaixo {
+            linhas.extend(legenda.iter().map(|l| (l.clone(), 1)));
+        }
+        self.imprimir_codigo(largura, &linhas);
+    }
+
+    /// As linhas de pontos do texto, centralizado nesta largura.
+    fn escrever_legenda(&self, texto: &str, largura: usize) -> Figura {
+        let desenho = Desenho::de(self.config.fonte_da_legenda);
+        let ocupa = texto.chars().count() * desenho.largura;
+        let inicio = largura.saturating_sub(ocupa) / 2;
+        let mut linhas = vec![vec![false; inicio]; desenho.letra(' ').len()];
+        for letra in texto.chars() {
+            for (linha, pontos) in linhas.iter_mut().zip(desenho.letra(letra)) {
+                linha.extend((0..desenho.largura).map(|x| pontos & (0x8000 >> x) != 0));
+            }
+        }
+        linhas
+    }
+
+    /// Imprime um código de duas dimensões, com módulos deste tamanho.
+    fn imprimir_figura(&mut self, figura: Option<Figura>, largura: usize, altura: usize) {
+        let Some(figura) = figura else {
+            eprintln!("código vazio ou com dados demais");
+            return;
+        };
+        let ampliar = |linha: &Vec<bool>| {
+            let pontos = linha.iter().flat_map(|p| std::iter::repeat_n(*p, largura));
+            (pontos.collect(), altura)
+        };
+        let linhas: Vec<(Vec<bool>, usize)> = figura.iter().map(ampliar).collect();
+        self.imprimir_codigo(linhas[0].0.len(), &linhas);
+    }
+
+    /// Imprime linhas de pontos, cada uma repetida tantas vezes. Se não cabem, não imprime nada.
+    fn imprimir_codigo(&mut self, largura: usize, linhas: &[(Vec<bool>, usize)]) {
+        self.terminar_linha();
+        if largura > self.area() {
+            eprintln!("código largo demais: {largura} pontos");
+            return;
+        }
+        let inicio = self.inicio(largura);
+        for (linha, vezes) in linhas {
+            for _ in 0..*vezes {
+                let pretos = linha.iter().enumerate().filter(|(_, preto)| **preto);
+                self.papel.imprimir(pretos.map(|(x, _)| inicio + x));
+            }
+        }
+    }
+
+    fn identificar(&mut self, n: u8) {
+        let (fabricante, modelo) = self.modelo.nome.split_once(' ').unwrap_or_default();
+        let texto = match n {
+            // O modelo, se tem guilhotina e a versão, nos números da Epson.
+            1 | b'1' => return self.respostas.push(0x20),
+            2 | b'2' => return self.respostas.push(0x02),
+            3 | b'3' => return self.respostas.push(0x01),
+            65 => env!("CARGO_PKG_VERSION"),
+            66 => fabricante,
+            67 => modelo,
+            68 => "SIMULADOR",
+            _ => return,
+        };
+        self.respostas.extend(format!("_{texto}\0").bytes());
     }
 }
 
@@ -717,10 +893,31 @@ mod tests {
         };
         let (mut impressora, mut interpretador) =
             (Impressora::nova(&ELGIN_I9), Interpretador::default());
-        for _ in 0..3_000 {
+        // Códigos, logos e imagens, com os parâmetros no lugar certo.
+        let especiais: [&[u8]; 8] = [
+            b"\x1D(k\x03\x001C",
+            b"\x1D(k\x09\x001P0",
+            b"\x1D(k\x03\x001Q",
+            b"\x1D(k\x09\x000P0",
+            b"\x1D(k\x03\x000Q",
+            b"\x1D(L\x10\x000p0\x02\x021\x10\x00",
+            b"\x1D(L\x02\x0002",
+            b"\x1B*!\x05\x00",
+        ];
+        for _ in 0..4_000 {
             let prefixo = [0x10, 0x1B, 0x1C, 0x1D][usize::from(sorteio() % 4)];
             let letra = b' ' + sorteio() % 95;
             let mut bytes = vec![prefixo, letra, sorteio(), sorteio() % 4];
+            match sorteio() % 8 {
+                0..=3 => bytes = especiais[usize::from(sorteio() % 8)].to_vec(),
+                4 => bytes = vec![0x1D, b'k', 65 + sorteio() % 9, 12],
+                _ => {}
+            }
+            let digitos = sorteio() % 2 == 0;
+            bytes.extend((0..12).map(|_| match sorteio() {
+                b if digitos => b'0' + b % 10,
+                b => b,
+            }));
             // De vez em quando, tudo volta ao normal.
             if sorteio() % 16 == 0 {
                 bytes.extend(b"\x1B@");
@@ -776,5 +973,155 @@ mod tests {
         let impresso = Impresso(tudo.to_vec());
         assert_eq!(impresso.altura(), 40 + 30);
         assert_eq!(impresso.linha(40), "D");
+    }
+
+    const CODIGOS: &[u8] = include_bytes!("../tests/fixtures/texto/codigos.bin");
+
+    #[test]
+    fn imprime_codigo_de_barras_com_legenda() {
+        let bytes = b"x\x1Dh\x0A\x1Dw\x02\x1DH\x02\x1Ba\x01\x1DkC\x0C789100031550";
+        let impresso = Impresso::de(bytes);
+        // O texto, as barras e a legenda.
+        assert_eq!(impresso.altura(), 30 + 10 + 24);
+        assert_eq!(impresso.linha(0), "x");
+        let barras = Barras::gerar(Tipo::Ean13, b"789100031550", 2).unwrap();
+        // O alinhamento veio no meio da linha, quando é tarde: fica à esquerda.
+        for y in 30..40 {
+            let mut x = 0;
+            for (i, largura) in barras.larguras.iter().enumerate() {
+                assert!((x..x + largura).all(|x| impresso.preto(x, y) == (i % 2 == 0)));
+                x += largura;
+            }
+            assert_eq!(x, 95 * 2);
+        }
+        let inicio_da_legenda = (95 * 2 - 13 * 12) / 2;
+        assert_eq!(
+            impresso.ler(inicio_da_legenda, 40, Fonte::A),
+            "7891000315507"
+        );
+    }
+
+    #[test]
+    fn legenda_acima_abaixo_e_menor() {
+        let altura = |config: &[u8]| {
+            let bytes = [b"\x1Dh\x0A", config, b"\x1DkD\x079638507"].concat();
+            Impresso::de(&bytes).altura()
+        };
+        assert_eq!(altura(b"\x1DH\x00"), 10);
+        assert_eq!(altura(b"\x1DH\x01"), 10 + 24);
+        assert_eq!(altura(b"\x1DH\x03"), 10 + 2 * 24);
+        assert_eq!(altura(b"\x1DH\x02\x1Df\x01"), 10 + 17);
+    }
+
+    #[test]
+    fn codigo_invalido_ou_largo_demais_nao_sai() {
+        for bytes in [
+            &b"\x1DkC\x03123"[..],
+            b"\x1Dw\x06\x1DkH\x14ABCDEFGHIJKLMNOPQRST",
+            b"\x1D(k\x03\x001Q0",
+            b"\x1D(k\x03\x000Q0",
+            b"\x1Cp\x01\x00",
+        ] {
+            assert_eq!(Impresso::de(bytes).altura(), 0);
+        }
+    }
+
+    #[test]
+    fn imprime_qr_centralizado() {
+        let impresso =
+            Impresso::de(b"\x1Ba\x01\x1D(k\x03\x001C\x04\x1D(k\x08\x001P012345\x1D(k\x03\x001Q0");
+        let lado = 21 * 4;
+        assert_eq!(impresso.altura(), lado);
+        let qr = Qr {
+            dados: b"12345".into(),
+            ..Qr::default()
+        };
+        let figura = qr.gerar().unwrap();
+        let inicio = (576 - lado) / 2;
+        for (x, y) in (0..lado).flat_map(|y| (0..lado).map(move |x| (x, y))) {
+            assert_eq!(impresso.preto(inicio + x, y), figura[y / 4][x / 4]);
+        }
+        assert!(!impresso.preto(inicio - 1, 0));
+    }
+
+    #[test]
+    fn imprime_pdf417() {
+        let bytes =
+            b"\x1D(k\x03\x000C\x02\x1D(k\x03\x000D\x05\x1D(k\x08\x000P0cupom\x1D(k\x03\x000Q0";
+        let impresso = Impresso::de(bytes);
+        let pdf417 = Pdf417 {
+            modulo: 2,
+            altura: 5,
+            dados: b"cupom".into(),
+            ..Pdf417::default()
+        };
+        let figura = pdf417.gerar(576).unwrap();
+        assert_eq!(impresso.altura(), figura.len() * 10);
+        for (y, linha) in figura.iter().enumerate() {
+            for (x, preto) in linha.iter().enumerate() {
+                assert_eq!(impresso.preto(x * 2 + 1, y * 10 + 9), *preto);
+            }
+        }
+    }
+
+    #[test]
+    fn imagem_no_meio_do_texto() {
+        // Duas colunas de 24 pontos: uma preta, outra só com o ponto de baixo.
+        let impresso = Impresso::de(b"A\x1B*!\x02\x00\xFF\xFF\xFF\x00\x00\x01B\n");
+        assert_eq!(impresso.altura(), 30);
+        assert_eq!(impresso.ler(0, 0, Fonte::A).chars().next(), Some('A'));
+        assert_eq!(impresso.ler(14, 0, Fonte::A), "B");
+        for y in 0..24 {
+            assert!(impresso.preto(12, y));
+            assert_eq!(impresso.preto(13, y), y == 23);
+        }
+        // Com 8 pontos e metade da resolução, cada ponto vira 2 por 3.
+        let impresso = Impresso::de(b"\x1B*\x00\x01\x00\x80\n");
+        for (x, y) in (0..30).flat_map(|y| (0..576).map(move |x| (x, y))) {
+            assert_eq!(impresso.preto(x, y), x < 2 && y < 3);
+        }
+        // Com 24 pontos e metade da resolução, 2 por 1.
+        let impresso = Impresso::de(b"\x1B* \x01\x00\x00\x00\x01\n");
+        assert!((0..4).all(|x| impresso.preto(x, 23) == (x < 2)));
+        assert_eq!(impresso.altura(), 30);
+        // O que passa da área se perde.
+        let larga = [b"\x1B*\x01\xE8\x03", &[0xFF; 1_000][..], b"\n"].concat();
+        assert_eq!(Impresso::de(&larga).altura(), 30);
+    }
+
+    #[test]
+    fn logo_gravado_continua_depois_de_desligar() {
+        let mut impressora = imprimir(b"\x1D(L\x0C\x000C0AB1\x08\x00\x01\x001\x81");
+        impressora.desligar();
+        let imprimir = b"\x1Ba\x02\x1D(L\x06\x000EAB\x02\x03";
+        for comando in Interpretador::default().receber(imprimir) {
+            executar(&mut impressora, comando);
+        }
+        let tudo = &cupons(&impressora)[0][ATE_GUILHOTINA * LARGURA..];
+        let impresso = Impresso(tudo.to_vec());
+        assert_eq!(impresso.altura(), 2, "a ampliação vai só até 2");
+        for (x, y) in (0..2).flat_map(|y| (0..576).map(move |x| (x, y))) {
+            assert_eq!(impresso.preto(x, y), matches!(x, 560 | 561 | 574 | 575));
+        }
+    }
+
+    #[test]
+    fn responde_as_consultas() {
+        let respostas = |bytes| imprimir(bytes).respostas();
+        assert_eq!(respostas(b"\x1Dr\x01\x1Dr2"), [0, 1]);
+        assert_eq!(respostas(b"\x1Da\xFF"), [0x14, 0, 0, 0x0F]);
+        assert_eq!(respostas(b"\x1DIB\x1DIC"), b"_Elgin\0_i9\0");
+        assert_eq!(respostas(b"texto\n\x10\x04\x01"), b"");
+    }
+
+    #[test]
+    fn cupom_com_todos_os_codigos() {
+        let cupom = Impresso::de(CODIGOS);
+        // Logo, título, 8 linhas de texto... até a última, encostada no corte.
+        let ultima = cupom.altura() - 30;
+        assert_eq!(
+            cupom.ler(84, ultima, Fonte::A),
+            "Cupom de exemplo, sem valor fiscal"
+        );
     }
 }
