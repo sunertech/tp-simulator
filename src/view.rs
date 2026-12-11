@@ -1,9 +1,196 @@
-//! A janela do simulador. Por enquanto só o fundo, sem cupom nem botões.
+//! A janela: o papel impresso, com rolagem.
 
-use rune::{Cx, El, col, tok};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use rune::{Color, Cx, El, GrowthSpec, Pixels, ScrollSpec, col, el, text};
 
 use crate::State;
+use crate::papel::{Conteudo, Trecho};
 
-pub fn view(_: &State, _: &mut Cx<State>) -> El {
-    col().w_full().h_full().fill(tok::theme(true).bg)
+/// Tamanho de um ponto impresso na tela. Um trecho cheio dá uma altura inteira (168), o que evita
+/// riscos entre uma imagem e outra.
+const ESCALA: f32 = 0.7;
+const ALTURA_DO_CORTE: f32 = 12.0;
+/// Mais que isso, as imagens que saíram da tela são descartadas.
+const MAXIMO_DE_IMAGENS: usize = 64;
+
+const COR_DO_PAPEL: [u8; 4] = [0xF8, 0xF8, 0xF5, 0xFF];
+const COR_DA_TINTA: [u8; 4] = [0x1B, 0x1B, 0x1E, 0xFF];
+
+/// As imagens dos trechos que estão na tela, com quantos bytes cada trecho tinha.
+pub type Imagens = RefCell<HashMap<u64, (usize, Pixels)>>;
+
+pub fn view(s: &State, _: &mut Cx<State>) -> El {
+    let papel = col()
+        .key("papel")
+        .w_full()
+        .pt(16.0)
+        .growth(GrowthSpec::default())
+        .instant_changes()
+        .virtual_rows(
+            s.papel.trechos().len(),
+            100.0,
+            |s: &State, i| s.papel.trechos()[i].id.to_string().into(),
+            desenhar,
+        )
+        .virtual_row_heights(|s: &State, i| altura(s, &s.papel.trechos()[i]));
+    let rolagem = col()
+        .key("rolagem")
+        .w_full()
+        .shrink()
+        .scroll(ScrollSpec::stick_bottom())
+        .child(papel);
+    let mut janela = col().w_full().h_full().fill(cor("#24262A"));
+    if let Some(aviso) = &s.aviso {
+        janela = janela.child(
+            col()
+                .key("aviso")
+                .role("alert")
+                .w_full()
+                .padding(16.0)
+                .fill(cor("#FFD84D"))
+                .child(text(aviso).w_full().wrap().color(cor("#231C00"))),
+        );
+    }
+    // Com pouco papel, ele fica encostado embaixo, de onde sai.
+    janela.child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .justify_end()
+            .child(rolagem),
+    )
+}
+
+fn desenhar(s: &State, i: usize) -> El {
+    let trecho = &s.papel.trechos()[i];
+    let modelo = s.papel.modelo();
+    let linha = el()
+        .w_full()
+        .h(altura(s, trecho))
+        .justify_center()
+        .items_start();
+    match &trecho.conteudo {
+        Conteudo::Linhas(linhas) => {
+            let altura_da_imagem = quantas(s, linhas) as f32 * ESCALA;
+            let imagem = el()
+                .size(modelo.impressao as f32 * ESCALA, altura_da_imagem)
+                .pixels(&imagem(s, trecho.id, linhas));
+            linha.child(
+                el().size(modelo.papel as f32 * ESCALA, altura(s, trecho))
+                    .justify_center()
+                    .items_start()
+                    .fill(cor("#F8F8F5"))
+                    .child(imagem),
+            )
+        }
+        // Corte parcial: um ponto no meio segura os dois cupons.
+        Conteudo::Corte => linha.child(el().size(8.0, ALTURA_DO_CORTE).fill(cor("#F8F8F5"))),
+    }
+}
+
+fn quantas(s: &State, linhas: &[u8]) -> usize {
+    linhas.len() / (s.papel.modelo().impressao / 8)
+}
+
+fn altura(s: &State, trecho: &Trecho) -> f32 {
+    match &trecho.conteudo {
+        Conteudo::Linhas(linhas) => (quantas(s, linhas) as f32 * ESCALA).ceil(),
+        Conteudo::Corte => ALTURA_DO_CORTE,
+    }
+}
+
+fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
+    let mut imagens = s.imagens.borrow_mut();
+    if let Some((bytes, imagem)) = imagens.get(&id)
+        && *bytes == linhas.len()
+    {
+        return imagem.clone();
+    }
+    if imagens.len() >= MAXIMO_DE_IMAGENS {
+        imagens.clear();
+    }
+    let rgba = linhas
+        .iter()
+        .flat_map(|byte| (0..8).map(move |bit| byte & (0x80 >> bit) != 0))
+        .flat_map(|ponto| if ponto { COR_DA_TINTA } else { COR_DO_PAPEL })
+        .collect();
+    let imagem = Pixels::from_rgba(
+        s.papel.modelo().impressao as u32,
+        quantas(s, linhas) as u32,
+        rgba,
+    );
+    imagens.insert(id, (linhas.len(), imagem.clone()));
+    imagem
+}
+
+fn cor(hex: &str) -> Color {
+    rune::color::hex(hex).expect("cor válida")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::servidor::Evento;
+    use rune::{Env, Runtime, WheelEvent};
+
+    const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
+    const JANELA: (f32, f32) = (480.0, 760.0);
+
+    fn imprimir(rt: &mut Runtime<State>, cupons: usize) {
+        rt.update(|s, _| s.receber(Evento::Dados(PADRAO.repeat(cupons))));
+        esperar(rt);
+    }
+
+    fn esperar(rt: &mut Runtime<State>) {
+        for _ in 0..120 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn abrir() -> Runtime<State> {
+        let mut rt = Runtime::new(State::novo(), view, JANELA, Env::new(true, 1.0));
+        esperar(&mut rt);
+        rt
+    }
+
+    /// Topo e base do papel na janela.
+    fn bordas(rt: &Runtime<State>) -> (f32, f32) {
+        let papel = rt.elements().into_iter();
+        let [_, y, _, altura] = papel
+            .filter(|e| e.key.as_deref() == Some("papel"))
+            .map(|e| e.rect)
+            .next()
+            .unwrap();
+        (y, y + altura)
+    }
+
+    #[test]
+    fn com_pouco_papel_ele_fica_encostado_embaixo() {
+        let rt = abrir();
+        let (topo, base) = bordas(&rt);
+        assert!(topo > JANELA.1 / 2.0, "topo em {topo}");
+        assert_eq!(base, JANELA.1);
+    }
+
+    #[test]
+    fn acompanha_o_cupom_novo_menos_quando_se_olha_o_historico() {
+        let mut rt = abrir();
+        imprimir(&mut rt, 20);
+        assert_eq!(rt.scroll_at_bottom("rolagem"), Some(true));
+
+        rt.wheel_event(WheelEvent::new(0.0, 400.0).at(200.0, 200.0).precise(true));
+        esperar(&mut rt);
+        let antes = rt.scroll_offset_f64("rolagem").unwrap().1;
+        imprimir(&mut rt, 5);
+        assert_eq!(rt.scroll_at_bottom("rolagem"), Some(false));
+        assert_eq!(rt.scroll_offset_f64("rolagem").unwrap().1, antes);
+
+        rt.wheel_event(WheelEvent::new(0.0, -9999.0).at(200.0, 200.0).precise(true));
+        esperar(&mut rt);
+        imprimir(&mut rt, 5);
+        assert_eq!(rt.scroll_at_bottom("rolagem"), Some(true));
+    }
 }

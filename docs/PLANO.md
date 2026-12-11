@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: projeto inicializado, nada implementado.
+Situação: etapa 1 pronta. A próxima é a 2.
 
 ## A janela
 
@@ -22,7 +22,8 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 └──┴────────────────┴──┘      └──┴────────────────┴──┘  o papel sai pela borda de baixo
 ```
 
-- **Janela sem moldura.** A barra do topo aparece com o mouse e serve para mover e fechar.
+- **Janela sem moldura.** A barra do topo aparece com o mouse e serve para mover e fechar. Até a
+  etapa 2 criar essa barra, a janela mantém a moldura do sistema: sem ela não haveria como fechar.
 - **Rolagem.** O cupom mais novo fica embaixo e a janela o acompanha. Se você rolar para cima para
   ver o histórico, ela para de acompanhar até você voltar ao fim.
 - **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
@@ -43,7 +44,7 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | Módulo | Responsabilidade |
 |---|---|
 | `src/modelo.rs` | Dados de cada impressora: largura em pontos, fontes, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
-| `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, entrega os bytes. |
+| `src/servidor.rs` | Abre a porta, atende uma conexão por vez, entrega os bytes. |
 | `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
 | `src/view.rs` | Desenha o papel e os botões. |
@@ -56,6 +57,7 @@ Decisões:
 - **A configuração sobrevive entre conexões.** O driver da i9 não envia `ESC @` (reiniciar) no
   começo do trabalho. Negrito deixado ligado por um programa afeta o cupom seguinte, como na
   impressora real.
+- **Conexão parada há 60 segundos é encerrada**, para um programa travado não prender a impressora.
 - **Comando desconhecido vai para o log** em hexadecimal, sem travar a impressão.
 - **Histórico em memória**, enquanto o programa estiver aberto. 1 metro de papel ocupa cerca de
   0,6 MB, e só o trecho visível vira imagem.
@@ -109,7 +111,7 @@ código de página, códigos de barras, QR Code e consulta de estado (`DLE EOT`)
 
 Cada uma termina com algo que dá para usar.
 
-1. **Imprimir pelo driver.** Servidor, imagem (normal e comprimida), corte e a janela com rolagem.
+1. **Imprimir pelo driver (pronta).** Servidor, imagem (normal e comprimida), corte e a janela com rolagem.
    *Pronto quando:* um cupom enviado pelo CUPS aparece inteiro, e a amostra padrão gera exatamente
    os pontos que o driver enviou.
 2. **Botões e menu.** Avançar, Cortar, Desligar, menu de modelo, aviso de porta ocupada.
@@ -123,12 +125,11 @@ Cada uma termina com algo que dá para usar.
 ## Pontos em aberto
 
 - **Porta 9100 ocupada.** Nesta máquina o Flutter DevTools usa `127.0.0.1:9100`, o que impede abrir
-  a porta em todos os endereços. Testado: `127.0.0.2:9100` funciona com ele aberto. Por isso o
-  simulador terá a opção `--listen endereço:porta`, com padrão `0.0.0.0:9100`, que aceita celular e
-  outros computadores da rede.
+  a porta em todos os endereços. Com ele aberto, use `--listen 127.0.0.2:9100`, que só recebe desta
+  máquina. O padrão é `0.0.0.0:9100`, que aceita celular e outros computadores da rede.
 - **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
   corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
-  Precisa ser medida em uma i9.
+  O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9.
 - **Fonte dos caracteres.** A original da Elgin não é pública. A candidata é a Terminus, livre, em
   12×24. Falta conferir se ela cobre todos os códigos de página.
 - **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,
