@@ -1,18 +1,23 @@
 //! O papel impresso, em pontos, separado em cupons pelos cortes.
 
+use std::collections::VecDeque;
+
 use crate::modelo::Modelo;
 
-/// Cada trecho vira uma imagem na tela, então não pode ser grande demais.
-pub const LINHAS_POR_TRECHO: usize = 240;
+/// Cada trecho vira uma imagem na tela. O último é refeito a cada quadro enquanto imprime, então não
+/// pode ser grande.
+pub const LINHAS_POR_TRECHO: usize = 80;
 
 /// Uns 300 m de papel e 170 MB de memória. Daí em diante, o mais antigo se perde: sem limite, um
 /// único pacote mandando avançar o papel milhares de vezes ocuparia toda a memória.
-pub const MAXIMO_DE_TRECHOS: usize = 10_000;
+pub const MAXIMO_DE_TRECHOS: usize = 30_000;
 
 pub struct Papel {
     modelo: &'static Modelo,
     trechos: Vec<Trecho>,
     proximo_id: u64,
+    /// O que falta sair da impressora.
+    saindo: VecDeque<Conteudo>,
 }
 
 pub struct Trecho {
@@ -33,9 +38,10 @@ impl Papel {
             modelo,
             trechos: Vec::new(),
             proximo_id: 0,
+            saindo: VecDeque::new(),
         };
         // O papel já vai da cabeça até a guilhotina antes da primeira impressão.
-        papel.avancar(modelo.ate_guilhotina);
+        papel.adicionar(&vec![0; modelo.ate_guilhotina * papel.bytes_por_linha()]);
         papel
     }
 
@@ -53,15 +59,59 @@ impl Papel {
         for x in pretos.filter(|x| *x < self.modelo.impressao) {
             linha[x / 8] |= 0x80 >> (x % 8);
         }
-        self.adicionar(&linha);
+        self.sair(linha);
     }
 
     pub fn avancar(&mut self, linhas: usize) {
-        self.adicionar(&vec![0; linhas * self.bytes_por_linha()]);
+        self.sair(vec![0; linhas * self.bytes_por_linha()]);
     }
 
     /// Corta onde a guilhotina está, sem avançar.
     pub fn cortar(&mut self) {
+        self.saindo.push_back(Conteudo::Corte);
+    }
+
+    /// Se ainda falta papel sair.
+    pub fn andando(&self) -> bool {
+        !self.saindo.is_empty()
+    }
+
+    /// Desiste do que falta sair.
+    pub fn parar(&mut self) {
+        self.saindo.clear();
+    }
+
+    /// O papel sai, no máximo, por tantas linhas. Devolve quantas saíram.
+    pub fn andar(&mut self, maximo: usize) -> usize {
+        let largura = self.bytes_por_linha();
+        let mut andou = 0;
+        while andou < maximo
+            && let Some(conteudo) = self.saindo.pop_front()
+        {
+            match conteudo {
+                Conteudo::Linhas(mut linhas) => {
+                    let cabe = (maximo - andou).saturating_mul(largura);
+                    let depois = linhas.split_off(linhas.len().min(cabe));
+                    self.adicionar(&linhas);
+                    andou += linhas.len() / largura;
+                    if !depois.is_empty() {
+                        self.saindo.push_front(Conteudo::Linhas(depois));
+                    }
+                }
+                Conteudo::Corte => self.guilhotina(),
+            }
+        }
+        andou
+    }
+
+    fn sair(&mut self, mut linhas: Vec<u8>) {
+        match self.saindo.back_mut() {
+            Some(Conteudo::Linhas(l)) => l.append(&mut linhas),
+            _ => self.saindo.push_back(Conteudo::Linhas(linhas)),
+        }
+    }
+
+    fn guilhotina(&mut self) {
         // O papel entre a cabeça e a guilhotina fica preso ao próximo cupom.
         let resto = self.tirar_do_fim(self.modelo.ate_guilhotina);
         if matches!(self.trechos.last(), Some(t) if matches!(t.conteudo, Conteudo::Linhas(_))) {

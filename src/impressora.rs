@@ -1,5 +1,7 @@
 //! Executa os comandos: guarda a configuração, monta cada linha e a imprime no papel.
 
+use std::collections::VecDeque;
+
 use crate::escpos::{Alinhamento, Comando, Fonte};
 use crate::fonte::Desenho;
 use crate::modelo::Modelo;
@@ -11,6 +13,8 @@ const AVANCO_MAXIMO: usize = 8_000;
 
 pub struct Impressora {
     modelo: &'static Modelo,
+    /// Os comandos que esperam a vez.
+    fila: VecDeque<Comando>,
     papel: Papel,
     config: Config,
     linha: Linha,
@@ -64,6 +68,7 @@ impl Impressora {
     pub fn nova(modelo: &'static Modelo) -> Self {
         Impressora {
             modelo,
+            fila: VecDeque::new(),
             papel: Papel::novo(modelo),
             config: Config::padrao(modelo),
             linha: Linha::default(),
@@ -78,7 +83,44 @@ impl Impressora {
         &self.papel
     }
 
-    pub fn executar(&mut self, comando: Comando) {
+    /// O comando espera a vez: a impressora só o executa depois de imprimir o que veio antes.
+    pub fn receber(&mut self, comando: Comando) {
+        self.fila.push_back(comando);
+    }
+
+    /// Se ainda tem o que imprimir.
+    pub fn ocupada(&self) -> bool {
+        !self.fila.is_empty() || self.papel.andando()
+    }
+
+    /// Executa os comandos até o papel andar por tantas linhas. Devolve quantas andou.
+    pub fn andar(&mut self, maximo: usize) -> usize {
+        let mut andou = 0;
+        while andou < maximo {
+            andou += self.papel.andar(maximo - andou);
+            if andou < maximo {
+                match self.fila.pop_front() {
+                    Some(comando) => self.executar(comando),
+                    None => break,
+                }
+            }
+        }
+        andou
+    }
+
+    /// Para onde estiver, e esquece o que faltava e a configuração.
+    pub fn desligar(&mut self) {
+        self.fila.clear();
+        self.papel.parar();
+        self.reiniciar();
+    }
+
+    fn reiniciar(&mut self) {
+        self.config = Config::padrao(self.modelo);
+        self.linha = Linha::default();
+    }
+
+    fn executar(&mut self, comando: Comando) {
         let config = &mut self.config;
         match comando {
             Comando::Texto(bytes) => {
@@ -140,10 +182,7 @@ impl Impressora {
             Comando::Alinhar(alinhamento) => config.alinhamento = alinhamento,
             Comando::Margem(pontos) => config.margem = pontos.min(self.modelo.impressao),
             Comando::Area(pontos) => config.area = pontos,
-            Comando::Reiniciar => {
-                self.config = Config::padrao(self.modelo);
-                self.linha = Linha::default();
-            }
+            Comando::Reiniciar => self.reiniciar(),
             Comando::Ignorado(c) => eprintln!("comando ignorado: {c:02X?}"),
         }
     }
@@ -279,10 +318,16 @@ mod tests {
     const LARGURA: usize = 72;
     const ATE_GUILHOTINA: usize = ELGIN_I9.ate_guilhotina;
 
+    /// Executa na hora, sem esperar o papel sair.
+    fn executar(impressora: &mut Impressora, comando: Comando) {
+        impressora.receber(comando);
+        impressora.andar(usize::MAX);
+    }
+
     fn imprimir(bytes: &[u8]) -> Impressora {
         let mut impressora = Impressora::nova(&ELGIN_I9);
         for comando in Interpretador::default().receber(bytes) {
-            impressora.executar(comando);
+            executar(&mut impressora, comando);
         }
         impressora
     }
@@ -328,7 +373,7 @@ mod tests {
     #[test]
     fn cortar_sem_avancar_deixa_o_fim_no_proximo_cupom() {
         let mut impressora = imprimir(SEM_CORTE);
-        impressora.executar(Comando::Cortar);
+        executar(&mut impressora, Comando::Cortar);
         let tudo = [em_branco(ATE_GUILHOTINA), pontos_do_driver(SEM_CORTE)].concat();
         let (antes, depois) = tudo.split_at(tudo.len() - ATE_GUILHOTINA * LARGURA);
         assert_eq!(cupons(&impressora), [antes, depois]);
@@ -338,7 +383,7 @@ mod tests {
     #[test]
     fn cortar_duas_vezes_nao_cria_cupom_vazio() {
         let mut impressora = imprimir(PADRAO);
-        impressora.executar(Comando::Cortar);
+        executar(&mut impressora, Comando::Cortar);
         assert_eq!(cupons(&impressora).len(), 2);
     }
 
@@ -358,7 +403,7 @@ mod tests {
 
         // O corte acontece no meio de um trecho que já estava cheio.
         let mut impressora = impressora;
-        impressora.executar(Comando::Cortar);
+        executar(&mut impressora, Comando::Cortar);
         assert_eq!(
             cupons(&impressora).concat(),
             cupons(&imprimir(&imagem)).concat()
@@ -369,11 +414,14 @@ mod tests {
     fn alinha_e_dobra_a_imagem() {
         let linha = |alinhamento, largura_dupla| {
             let mut impressora = Impressora::nova(&ELGIN_I9);
-            impressora.executar(Comando::Alinhar(alinhamento));
-            impressora.executar(Comando::Linha {
-                pontos: vec![0b1100_0000, 0b0000_0011],
-                largura_dupla,
-            });
+            executar(&mut impressora, Comando::Alinhar(alinhamento));
+            executar(
+                &mut impressora,
+                Comando::Linha {
+                    pontos: vec![0b1100_0000, 0b0000_0011],
+                    largura_dupla,
+                },
+            );
             cupons(&impressora)[0][ATE_GUILHOTINA * LARGURA..].to_vec()
         };
         let com = |pontos: &[(usize, u8)]| {
@@ -404,10 +452,13 @@ mod tests {
     #[test]
     fn o_que_passa_da_largura_se_perde() {
         let mut impressora = Impressora::nova(&ELGIN_I9);
-        impressora.executar(Comando::Linha {
-            pontos: vec![0xFF; 100],
-            largura_dupla: true,
-        });
+        executar(
+            &mut impressora,
+            Comando::Linha {
+                pontos: vec![0xFF; 100],
+                largura_dupla: true,
+            },
+        );
         assert_eq!(
             cupons(&impressora)[0][ATE_GUILHOTINA * LARGURA..],
             [0xFF; 72]
@@ -432,7 +483,7 @@ mod tests {
             // Imagens pequenas, para que cheguem a se completar.
             (bytes[4], bytes[5], bytes[7]) = (bytes[4] % 4, 0, 0);
             for comando in interpretador.receber(&bytes) {
-                impressora.executar(comando);
+                executar(&mut impressora, comando);
             }
             interpretador.interromper();
         }
@@ -516,7 +567,7 @@ mod tests {
             (Impressora::nova(&ELGIN_I9), Interpretador::default());
         for byte in CUPOM {
             for comando in interpretador.receber(&[*byte]) {
-                impressora.executar(comando);
+                executar(&mut impressora, comando);
             }
         }
         assert_eq!(cupons(&impressora), cupons(&imprimir(CUPOM)));
@@ -650,7 +701,7 @@ mod tests {
     fn historico_tem_limite() {
         let mut impressora = Impressora::nova(&ELGIN_I9);
         for _ in 0..MAXIMO_DE_TRECHOS {
-            impressora.executar(Comando::AvancarPontos(LINHAS_POR_TRECHO));
+            executar(&mut impressora, Comando::AvancarPontos(LINHAS_POR_TRECHO));
         }
         let trechos = impressora.papel.trechos();
         assert!(trechos.len() <= MAXIMO_DE_TRECHOS);
@@ -676,10 +727,54 @@ mod tests {
             }
             bytes.extend((0..sorteio() % 60).map(|_| sorteio()));
             for comando in interpretador.receber(&bytes) {
-                impressora.executar(comando);
+                executar(&mut impressora, comando);
             }
             interpretador.interromper();
         }
         assert!(impressora.papel.trechos().len() > 10);
+    }
+
+    #[test]
+    fn o_papel_sai_aos_poucos() {
+        let mut impressora = Impressora::nova(&ELGIN_I9);
+        for comando in Interpretador::default().receber(b"A\n\x1DVB\x00B\n") {
+            impressora.receber(comando);
+        }
+        let no_papel = |i: &Impressora| {
+            let alturas = cupons(i).into_iter().map(|c| c.len() / LARGURA);
+            alturas.collect::<Vec<_>>()
+        };
+        assert_eq!(no_papel(&impressora), [96], "nada saiu ainda");
+        assert_eq!(impressora.andar(10), 10);
+        assert_eq!(no_papel(&impressora), [96 + 10]);
+        assert_eq!(impressora.andar(100), 100);
+        assert_eq!(
+            no_papel(&impressora),
+            [96 + 110],
+            "ainda não chegou ao corte"
+        );
+        assert!(impressora.ocupada());
+        // 30 da linha e 96 até a guilhotina, o corte, e mais 30 da outra linha.
+        assert_eq!(impressora.andar(1_000), 30 + 96 + 30 - 110);
+        assert_eq!(no_papel(&impressora), [96 + 30, 96 + 30]);
+        assert!(!impressora.ocupada());
+    }
+
+    #[test]
+    fn desligar_para_no_meio_do_cupom() {
+        let mut impressora = Impressora::nova(&ELGIN_I9);
+        for comando in Interpretador::default().receber(b"\x1Ba\x02A\nB\nC") {
+            impressora.receber(comando);
+        }
+        impressora.andar(40);
+        impressora.desligar();
+        assert!(!impressora.ocupada());
+        // Ligada de novo, não imprime o que faltava nem lembra do alinhamento.
+        executar(&mut impressora, Comando::Texto(b"D".into()));
+        executar(&mut impressora, Comando::AvancarLinhas(1));
+        let tudo = &cupons(&impressora)[0][ATE_GUILHOTINA * LARGURA..];
+        let impresso = Impresso(tudo.to_vec());
+        assert_eq!(impresso.altura(), 40 + 30);
+        assert_eq!(impresso.linha(40), "D");
     }
 }

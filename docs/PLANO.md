@@ -27,6 +27,7 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Rolagem.** O cupom mais novo fica embaixo e a janela o acompanha. Se você rolar para cima para
   ver o histórico, ela para de acompanhar até você voltar ao fim.
 - **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
+- **Velocidade.** O papel sai aos poucos, a 150 mm/s, e a janela o acompanha.
 - **Cortar.** Separa o cupom atual e começa outro.
 - **Desligar.** Fecha a porta 9100: quem tentar imprimir recebe conexão recusada. O papel impresso
   continua na tela. O botão vira "Ligar".
@@ -43,8 +44,8 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 
 | Módulo | Responsabilidade |
 |---|---|
-| `src/modelo.rs` | Dados de cada impressora: largura em pontos, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
-| `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, entrega os bytes. |
+| `src/modelo.rs` | Dados de cada impressora: largura em pontos, velocidade, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
+| `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, guarda os bytes até a impressora precisar deles. |
 | `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
 | `src/impressora.rs` | Executa os comandos: guarda a configuração (fonte, alinhamento...), monta cada linha e a imprime no papel. |
 | `src/fonte.rs` | O desenho das letras, lido de [`fontes/`](../fontes/LEIAME.md). |
@@ -52,7 +53,7 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
-| `src/main.rs` | Junta tudo: liga, desliga e leva os bytes do servidor até o papel. |
+| `src/main.rs` | Junta tudo: liga, desliga e, a cada quadro, leva os bytes do servidor até o papel. |
 
 Decisões:
 
@@ -62,6 +63,9 @@ Decisões:
 - **A configuração sobrevive entre conexões.** O driver da i9 não envia `ESC @` (reiniciar) no
   começo do trabalho. Negrito deixado ligado por um programa afeta o cupom seguinte, como na
   impressora real.
+- **O papel sai na velocidade da impressora.** A cada quadro, ele anda o que andaria desde o quadro
+  anterior. Enquanto isso, os bytes esperam no servidor, que guarda até 128 KB, como a i9; quem envia
+  mais que isso espera também. Desligar no meio descarta o que faltava imprimir.
 - **Conexão parada há 60 segundos é encerrada**, para um programa travado não prender a impressora.
 - **Comando desconhecido vai para o log** em hexadecimal, sem travar a impressão.
 - **Histórico em memória**, enquanto o programa estiver aberto. 1 metro de papel ocupa cerca de
@@ -155,6 +159,7 @@ Cada uma termina com algo que dá para usar.
 - **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
   corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
   O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9.
+- **Velocidade.** O manual só diz a máxima: 300 mm/s. O simulador usa a metade, uma estimativa.
 - **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
   nas impressoras ESC/POS.
 - **Fonte dos caracteres.** A original da Elgin não é pública, então o desenho das letras difere do

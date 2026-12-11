@@ -111,7 +111,7 @@ pub fn botoes(s: &State) -> El {
     );
     let cortar = so_ligada(ligada, botao("cortar"), &CORTAR, "Cortar", BRANCO, |b| {
         b.on_press(|s: &mut State, tx: &mut Tx| {
-            s.impressora.executar(Comando::AvancarECortar(0));
+            s.impressora.receber(Comando::AvancarECortar(0));
             tx.scroll_to_bottom(ROLAGEM);
         })
     });
@@ -226,7 +226,7 @@ pub fn bordas() -> [El; 8] {
 }
 
 fn avancar(s: &mut State, tx: &mut Tx) {
-    s.impressora.executar(Comando::AvancarLinhas(1));
+    s.impressora.receber(Comando::AvancarLinhas(1));
     tx.scroll_to_bottom(ROLAGEM);
 }
 
@@ -295,13 +295,14 @@ mod tests {
 
     fn abrir() -> Janela {
         let estado =
-            State::novo(|| Servidor::abrir("127.0.0.1:0", |_| {}).map_err(|erro| erro.to_string()));
+            State::novo(|| Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string()));
         com_estado(estado)
     }
 
     fn com_estado(mut estado: State) -> Janela {
         estado.ligar();
         let mut rt = Runtime::new(estado, view, (480.0, 760.0), Env::new(true, 1.0));
+        rt.poll = Some(crate::passar_o_tempo);
         esperar(&mut rt, 1.0);
         rt
     }
@@ -460,7 +461,7 @@ mod tests {
             if agora.get() {
                 return Err("9100 já está em uso".into());
             }
-            Servidor::abrir("127.0.0.1:0", |_| {}).map_err(|erro| erro.to_string())
+            Servidor::abrir("127.0.0.1:0", || {}).map_err(|erro| erro.to_string())
         }));
         assert_eq!(opacidade(&rt, "aviso"), 1.0);
 

@@ -9,7 +9,7 @@ use crate::State;
 use crate::controles;
 use crate::papel::{Conteudo, Trecho};
 
-/// Tamanho de um ponto impresso na tela. Um trecho cheio dá uma altura inteira (168), o que evita
+/// Tamanho de um ponto impresso na tela. Um trecho cheio dá uma altura inteira (56), o que evita
 /// riscos entre uma imagem e outra.
 const ESCALA: f32 = 0.7;
 /// A chave do elemento que rola.
@@ -17,7 +17,7 @@ pub const ROLAGEM: &str = "rolagem";
 
 const ALTURA_DO_CORTE: f32 = 12.0;
 /// Mais que isso, as imagens que saíram da tela são descartadas.
-const MAXIMO_DE_IMAGENS: usize = 64;
+const MAXIMO_DE_IMAGENS: usize = 200;
 
 const COR_DO_PAPEL: [u8; 4] = [0xF8, 0xF8, 0xF5, 0xFF];
 const COR_DA_TINTA: [u8; 4] = [0x1B, 0x1B, 0x1E, 0xFF];
@@ -136,6 +136,7 @@ pub fn cor(hex: &str) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modelo::ELGIN_I9;
     use crate::servidor::Evento;
     use rune::{Env, Runtime, WheelEvent};
 
@@ -148,6 +149,9 @@ mod tests {
     }
 
     fn esperar(rt: &mut Runtime<State>) {
+        while rt.state.impressora.ocupada() {
+            rt.frame(1.0 / 60.0);
+        }
         for _ in 0..120 {
             rt.frame(1.0 / 60.0);
         }
@@ -160,6 +164,7 @@ mod tests {
             JANELA,
             Env::new(true, 1.0),
         );
+        rt.poll = Some(crate::passar_o_tempo);
         esperar(&mut rt);
         rt
     }
@@ -200,5 +205,33 @@ mod tests {
         esperar(&mut rt);
         imprimir(&mut rt, 5);
         assert_eq!(rt.scroll_at_bottom("rolagem"), Some(true));
+    }
+
+    #[test]
+    fn o_papel_sai_na_velocidade_da_impressora() {
+        let mut rt = abrir();
+        let altura = |rt: &Runtime<State>| {
+            let (topo, base) = bordas(rt);
+            assert!((base - JANELA.1).abs() < 1.0, "a base está em {base}");
+            base - topo
+        };
+        let inicio = altura(&rt);
+        // Cada cupom tem 94 linhas de pontos e avança mais 96 até a guilhotina.
+        rt.update(|s, _| s.receber(Evento::Dados(PADRAO.repeat(10))));
+        let (mut antes, mut quadros) = (inicio, 0);
+        loop {
+            rt.frame(1.0 / 60.0);
+            if !rt.state.impressora.ocupada() {
+                break;
+            }
+            quadros += 1;
+            // Um quadro, um corte e o arredondamento de duas imagens.
+            let por_quadro = ELGIN_I9.velocidade as f32 / 60.0 * ESCALA;
+            let andou = altura(&rt) - antes;
+            assert!((0.0..=por_quadro + ALTURA_DO_CORTE + 2.0).contains(&andou));
+            antes += andou;
+        }
+        let segundos = 10.0 * (94.0 + 96.0) / ELGIN_I9.velocidade as f32;
+        assert!((quadros as f32 / 60.0 - segundos).abs() < 0.1);
     }
 }
