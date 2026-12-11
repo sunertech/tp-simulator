@@ -30,10 +30,10 @@ jobs:
             exit 1
           fi
 
+  # Linux e Windows. O macOS é testado no próprio job que o compila, para a versão precisar de uma
+  # máquina Mac só.
   testes:
     uses: ./.github/workflows/ci.yml
-    with:
-      macos: true
 
   compilar:
     name: Compilar (${{ matrix.plataforma }})
@@ -50,9 +50,10 @@ jobs:
           - plataforma: windows-x86_64
             so: windows-latest
             rustflags: -C target-feature=+crt-static
-          # Um só binário para Macs Intel e Apple Silicon.
+          # Um só binário para Macs Intel e Apple Silicon. Compilado num Mac Intel porque as
+          # máquinas Apple Silicon do GitHub vivem em falta; o compilador gera para os dois.
           - plataforma: macos-universal
-            so: macos-latest
+            so: macos-26-intel
     runs-on: ${{ matrix.so }}
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
@@ -64,6 +65,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.plataforma }}
+      - name: Testar no macOS
+        if: runner.os == 'macOS'
+        run: cargo test --locked
       - name: Compilar
         shell: bash
         run: |

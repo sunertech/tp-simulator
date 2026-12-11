@@ -1,8 +1,8 @@
 name: CI
 
-# Confere cada envio ao main e cada pull request no Linux e no Windows. O macOS só roda quando o
-# workflow Publicar chama este, antes de compilar uma versão, ou à mão (Actions > CI > Run
-# workflow): as máquinas Mac do GitHub são poucas, e um commit esperaria muito por uma.
+# Confere cada envio ao main e cada pull request no Linux e no Windows. O macOS só roda à mão
+# (Actions > CI > Run workflow): as máquinas Mac do GitHub são poucas, e um commit esperaria muito
+# por uma. O workflow Publicar também usa este, e testa o macOS ao compilá-lo.
 on:
   push:
     branches: [main]
@@ -51,7 +51,8 @@ jobs:
   macos:
     name: Testes no macOS
     if: inputs.macos
-    runs-on: macos-latest
+    # Mac Intel: as máquinas Apple Silicon do GitHub vivem em falta.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
