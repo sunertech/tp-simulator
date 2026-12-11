@@ -62,7 +62,7 @@ pub fn barra(s: &State) -> El {
     };
     let modelo = botao("modelo")
         .expanded(s.menu_aberto)
-        .child(text(s.papel.modelo().nome).color(cor(BRANCO)))
+        .child(text(s.impressora.modelo().nome).color(cor(BRANCO)))
         .child(icon(&ABRIR_MENU, 18.0).color(cor(BRANCO)))
         .on_press(|s: &mut State| s.menu_aberto = !s.menu_aberto);
     let fechar = botao("fechar")
@@ -111,7 +111,7 @@ pub fn botoes(s: &State) -> El {
     );
     let cortar = so_ligada(ligada, botao("cortar"), &CORTAR, "Cortar", BRANCO, |b| {
         b.on_press(|s: &mut State, tx: &mut Tx| {
-            s.papel.executar(Comando::AvancarECortar(0));
+            s.impressora.executar(Comando::AvancarECortar(0));
             tx.scroll_to_bottom(ROLAGEM);
         })
     });
@@ -147,7 +147,7 @@ pub fn menu(s: &State) -> El {
             .role("menuitem")
             .child(text(nome).color(cor(tinta)).grow(1.0))
     };
-    let atual = item("modelo-atual", s.papel.modelo().nome, BRANCO)
+    let atual = item("modelo-atual", s.impressora.modelo().nome, BRANCO)
         .fill(Color::WHITE.alpha(0.1))
         .child(icon(&ESCOLHIDO, 18.0).color(cor(BRANCO)))
         .on_press(fechar_menu);
@@ -226,7 +226,7 @@ pub fn bordas() -> [El; 8] {
 }
 
 fn avancar(s: &mut State, tx: &mut Tx) {
-    s.papel.avancar_linha();
+    s.impressora.executar(Comando::AvancarLinhas(1));
     tx.scroll_to_bottom(ROLAGEM);
 }
 
@@ -343,7 +343,7 @@ mod tests {
 
     /// Quantas linhas de pontos o papel tem.
     fn pontos(rt: &Janela) -> usize {
-        let trechos = rt.state.papel.trechos().iter();
+        let trechos = rt.state.impressora.papel().trechos().iter();
         trechos
             .map(|t| match &t.conteudo {
                 Conteudo::Linhas(l) => l.len() / 72,
@@ -353,7 +353,7 @@ mod tests {
     }
 
     fn cortes(rt: &Janela) -> usize {
-        let trechos = rt.state.papel.trechos().iter();
+        let trechos = rt.state.impressora.papel().trechos().iter();
         trechos
             .filter(|t| matches!(t.conteudo, Conteudo::Corte))
             .count()

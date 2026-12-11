@@ -2,9 +2,9 @@
 
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
 
-Hoje imprime o que vem pelo driver da Elgin i9, e tem botões para avançar e cortar o papel e para
-desligar a impressora. Texto enviado direto, sem driver, e a Bematech
-MP-4200 TH ainda virão: veja o [plano](docs/PLANO.md).
+Hoje simula a Elgin i9: imprime o que vem pelo driver e o texto que um sistema de PDV envia direto,
+com acentos, e tem botões para avançar e cortar o papel e para desligar a impressora. Códigos de
+barras, QR Code e a Bematech MP-4200 TH ainda virão: veja o [plano](docs/PLANO.md).
 
 ## Rodar
 
@@ -24,6 +24,16 @@ Os botões aparecem com o mouse sobre a janela. Ela não tem moldura: arraste a 
 movê-la.
 
 ## Imprimir
+
+### Direto, sem driver
+
+É como a maioria dos sistemas de PDV imprime. Para testar com um cupom de exemplo:
+
+```sh
+nc -N 127.0.0.1 9100 < tests/fixtures/texto/cupom.bin
+```
+
+### Pelo driver
 
 Com o driver da i9 instalado, crie uma impressora no CUPS apontando para o endereço do simulador:
 

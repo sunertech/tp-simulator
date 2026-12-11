@@ -4,7 +4,10 @@
 
 mod controles;
 mod escpos;
+mod fonte;
+mod impressora;
 mod modelo;
+mod pagina;
 mod papel;
 mod servidor;
 mod view;
@@ -14,13 +17,13 @@ use std::io;
 use rune::{App, AppSpec, WindowOptions};
 
 use crate::escpos::{Comando, Interpretador};
+use crate::impressora::Impressora;
 use crate::modelo::ELGIN_I9;
-use crate::papel::Papel;
 use crate::servidor::{Evento, Servidor};
 
 pub struct State {
     interpretador: Interpretador,
-    pub papel: Papel,
+    pub impressora: Impressora,
     pub imagens: view::Imagens,
     abrir_porta: Box<dyn Fn() -> Result<Servidor, String>>,
     /// Existe enquanto a impressora está ligada.
@@ -34,7 +37,7 @@ impl State {
     fn novo(abrir_porta: impl Fn() -> Result<Servidor, String> + 'static) -> Self {
         State {
             interpretador: Interpretador::default(),
-            papel: Papel::novo(&ELGIN_I9),
+            impressora: Impressora::nova(&ELGIN_I9),
             imagens: view::Imagens::default(),
             abrir_porta: Box::new(abrir_porta),
             servidor: None,
@@ -51,7 +54,7 @@ impl State {
                 self.aviso = None;
                 // Ligar esquece o que os programas tinham configurado.
                 self.interpretador.interromper();
-                self.papel.executar(Comando::Reiniciar);
+                self.impressora.executar(Comando::Reiniciar);
             }
             Err(aviso) => {
                 eprintln!("{aviso}");
@@ -68,7 +71,7 @@ impl State {
         match evento {
             Evento::Dados(bytes) => {
                 for comando in self.interpretador.receber(&bytes) {
-                    self.papel.executar(comando);
+                    self.impressora.executar(comando);
                 }
             }
             Evento::Fim => self.interpretador.interromper(),

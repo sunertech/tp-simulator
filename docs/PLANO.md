@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: etapas 1 e 2 prontas. A próxima é a 3.
+Situação: etapas 1 a 3 prontas. A próxima é a 4.
 
 ## A janela
 
@@ -37,15 +37,18 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 ## Como funciona por dentro
 
 ```text
-programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ──comandos──▶ papel ──▶ janela
-                       (thread)            ESC/POS                     (pontos)   (rune)
+programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ──comandos──▶ impressora ──▶ papel ──▶ janela
+                       (thread)            ESC/POS                                    (pontos)  (rune)
 ```
 
 | Módulo | Responsabilidade |
 |---|---|
-| `src/modelo.rs` | Dados de cada impressora: largura em pontos, fontes, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
+| `src/modelo.rs` | Dados de cada impressora: largura em pontos, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
 | `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, entrega os bytes. |
 | `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
+| `src/impressora.rs` | Executa os comandos: guarda a configuração (fonte, alinhamento...), monta cada linha e a imprime no papel. |
+| `src/fonte.rs` | O desenho das letras, lido de [`fontes/`](../fontes/LEIAME.md). |
+| `src/pagina.rs` | Códigos de página: que letra cada byte significa. |
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
@@ -62,7 +65,8 @@ Decisões:
 - **Conexão parada há 60 segundos é encerrada**, para um programa travado não prender a impressora.
 - **Comando desconhecido vai para o log** em hexadecimal, sem travar a impressão.
 - **Histórico em memória**, enquanto o programa estiver aberto. 1 metro de papel ocupa cerca de
-  0,6 MB, e só o trecho visível vira imagem.
+  0,6 MB, e só o trecho visível vira imagem. Depois de uns 300 m, o mais antigo se perde, para um
+  programa com defeito não ocupar toda a memória.
 - **Servidor com a biblioteca padrão**, sem tokio: é uma porta e uma conexão por vez.
 
 ## O que a Elgin i9 precisa entender
@@ -106,8 +110,26 @@ Amostras reais, para os testes, em `tests/fixtures/elgin-i9/`. Para gerar outra:
 
 ### Comandos que os programas enviam direto
 
-Sistemas de PDV costumam pular o driver e enviar texto: fonte, negrito, tamanho, alinhamento,
-código de página, códigos de barras, QR Code e consulta de estado (`DLE EOT`). É a etapa 4.
+Sistemas de PDV costumam pular o driver e enviar texto. O manual da i9 não traz os comandos; estes
+seguem o padrão ESC/POS da Epson:
+
+| Comando | Função |
+|---|---|
+| `ESC t` | Código de página: PC437 (padrão), PC850, PC860, PC863, PC865, WPC1252, PC852, PC858 |
+| `ESC M`, `ESC !` | Fonte |
+| `ESC E`, `ESC G`, `ESC -`, `GS B` | Negrito, sublinhado, branco no preto |
+| `GS !`, `ESC !` | Tamanho, de 1 a 8 vezes |
+| `ESC a`, `GS L`, `GS W` | Alinhamento, margem e largura da área. Só valem no começo da linha. |
+| `HT`, `ESC D`, `ESC $`, `ESC \` | Tabulação e posição na linha |
+| `LF`, `ESC d`, `ESC J`, `ESC 2`, `ESC 3`, `ESC SP` | Avanço do papel, espaço entre linhas e entre letras |
+| `GS V`, `ESC i`, `ESC m` | Corte |
+| `ESC @` | Volta à configuração inicial |
+
+Uma linha só aparece no papel quando termina: um programa que não envia o `LF` final não vê a última
+linha, como na impressora real.
+
+Os demais (códigos de barras, QR Code, imagem `ESC *`, consulta de estado) ainda são ignorados, sem
+que os dados deles saiam como texto.
 
 ## Etapas
 
@@ -118,9 +140,10 @@ Cada uma termina com algo que dá para usar.
    os pontos que o driver enviou.
 2. **Botões e menu (pronta).** Avançar, Cortar, Desligar, menu de modelo, aviso de porta ocupada.
    *Pronto quando:* com a impressora desligada a conexão é recusada, e ao religar volta a imprimir.
-3. **Texto.** Fontes 12×24 e 9×17, acentos, negrito, sublinhado, tamanhos, alinhamento.
+3. **Texto (pronta).** Fontes 12×24 e 9×17, acentos, negrito, sublinhado, tamanhos, alinhamento.
    *Pronto quando:* um cupom de 48 colunas com acentos sai alinhado.
-4. **O resto do ESC/POS.** Códigos de barras, QR Code, logo gravado, consulta de estado.
+4. **O resto do ESC/POS.** Códigos de barras, QR Code, imagem `ESC *`, logo gravado, consulta de
+   estado.
    *Pronto quando:* um QR Code impresso é lido pela câmera do celular.
 5. **Bematech MP-4200 TH.** Novo conjunto de dados em `modelo.rs` e os comandos próprios dela.
 
@@ -134,8 +157,11 @@ Cada uma termina com algo que dá para usar.
   O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9.
 - **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
   nas impressoras ESC/POS.
-- **Fonte dos caracteres.** A original da Elgin não é pública. A candidata é a Terminus, livre, em
-  12×24. Falta conferir se ela cobre todos os códigos de página.
+- **Fonte dos caracteres.** A original da Elgin não é pública, então o desenho das letras difere do
+  real. A terceira fonte da i9 (9×24) sai como a 9×17.
+- **Códigos de página.** Os números do `ESC t` são os da Epson: o manual da i9 lista as páginas na
+  mesma ordem, mas sem números, e não diz qual é a padrão. Convém conferir em uma i9. Faltam a
+  japonesa (Katakana), as tailandesas (KU42, TIS11, TIS18) e a árabe (PC720).
 - **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,
   que não existe. Será preciso reinstalá-lo antes da etapa 5.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em

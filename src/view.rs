@@ -33,12 +33,12 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
         .growth(GrowthSpec::default())
         .instant_changes()
         .virtual_rows(
-            s.papel.trechos().len(),
+            s.impressora.papel().trechos().len(),
             100.0,
-            |s: &State, i| s.papel.trechos()[i].id.to_string().into(),
+            |s: &State, i| s.impressora.papel().trechos()[i].id.to_string().into(),
             desenhar,
         )
-        .virtual_row_heights(|s: &State, i| altura(s, &s.papel.trechos()[i]));
+        .virtual_row_heights(|s: &State, i| altura(s, &s.impressora.papel().trechos()[i]));
     let rolagem = col()
         .key(ROLAGEM)
         .w_full()
@@ -68,8 +68,8 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
 }
 
 fn desenhar(s: &State, i: usize) -> El {
-    let trecho = &s.papel.trechos()[i];
-    let modelo = s.papel.modelo();
+    let trecho = &s.impressora.papel().trechos()[i];
+    let modelo = s.impressora.modelo();
     let linha = el()
         .w_full()
         .h(altura(s, trecho))
@@ -95,7 +95,7 @@ fn desenhar(s: &State, i: usize) -> El {
 }
 
 fn quantas(s: &State, linhas: &[u8]) -> usize {
-    linhas.len() / (s.papel.modelo().impressao / 8)
+    linhas.len() / (s.impressora.modelo().impressao / 8)
 }
 
 fn altura(s: &State, trecho: &Trecho) -> f32 {
@@ -121,7 +121,7 @@ fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
         .flat_map(|ponto| if ponto { COR_DA_TINTA } else { COR_DO_PAPEL })
         .collect();
     let imagem = Pixels::from_rgba(
-        s.papel.modelo().impressao as u32,
+        s.impressora.modelo().impressao as u32,
         quantas(s, linhas) as u32,
         rgba,
     );

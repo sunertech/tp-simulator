@@ -1,5 +1,7 @@
 //! O que muda de uma impressora para outra.
 
+use crate::pagina;
+
 /// Medidas em pontos de impressão. A 203 dpi, 8 pontos são 1 mm.
 pub struct Modelo {
     pub nome: &'static str,
@@ -11,6 +13,8 @@ pub struct Modelo {
     pub ate_guilhotina: usize,
     /// Quanto o papel anda ao avançar uma linha.
     pub altura_da_linha: usize,
+    /// Os códigos de página, com o número que cada um tem no `ESC t`. O primeiro é o padrão.
+    pub paginas: &'static [(u8, &'static str)],
 }
 
 pub const ELGIN_I9: Modelo = Modelo {
@@ -21,4 +25,16 @@ pub const ELGIN_I9: Modelo = Modelo {
     ate_guilhotina: 96,
     // Estimativa (3,75 mm, o mais comum): também não consta no manual.
     altura_da_linha: 30,
+    // Faltam a japonesa, as tailandesas e a árabe. Os números são os da Epson, porque o manual os
+    // omite e lista as páginas na mesma ordem.
+    paginas: &[
+        (0, pagina::PC437),
+        (2, pagina::PC850),
+        (3, pagina::PC860),
+        (4, pagina::PC863),
+        (5, pagina::PC865),
+        (16, pagina::WPC1252),
+        (18, pagina::PC852),
+        (19, pagina::PC858),
+    ],
 };

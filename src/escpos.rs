@@ -13,6 +13,15 @@ pub enum Alinhamento {
     Direita,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Fonte {
+    /// 12×24 pontos.
+    #[default]
+    A,
+    /// 9×17 pontos.
+    B,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Comando {
     /// Uma linha de pontos, 8 por byte, com o da esquerda no bit mais alto.
@@ -20,14 +29,44 @@ pub enum Comando {
         pontos: Vec<u8>,
         largura_dupla: bool,
     },
+    /// Os bytes do texto. Que letra cada um é depende da página de código.
+    Texto(Vec<u8>),
+    /// Vai até a próxima parada de tabulação.
+    Tabular,
+    /// Imprime a linha e avança o papel por tantas linhas.
+    AvancarLinhas(usize),
+    /// Imprime a linha e avança o papel por tantos pontos.
+    AvancarPontos(usize),
+    Fonte(Fonte),
+    Negrito(bool),
+    /// Espessura do traço. Zero tira o sublinhado.
+    Sublinhado(usize),
+    /// Letras brancas em fundo preto.
+    Invertido(bool),
+    /// Quantas vezes a letra aumenta.
+    Tamanho {
+        largura: usize,
+        altura: usize,
+    },
+    PaginaDeCodigo(u8),
+    EntreLetras(usize),
+    /// Sem valor, volta ao padrão da impressora.
+    EntreLinhas(Option<usize>),
+    /// As paradas, contadas em letras.
+    Tabulacoes(Vec<u8>),
+    /// Daqui em diante, escreve a tantos pontos da margem.
+    IrPara(usize),
+    /// Anda para a direita, ou para a esquerda se negativo.
+    Andar(isize),
+    Margem(usize),
+    /// Largura da área impressa.
+    Area(usize),
     Alinhar(Alinhamento),
     Reiniciar,
     /// Corta o papel onde a guilhotina está, sem avançar.
     Cortar,
     /// Avança até a guilhotina, mais estes pontos, e corta.
     AvancarECortar(usize),
-    /// Quantidade de bytes de texto, que ainda não é impresso.
-    Texto(usize),
     /// Comando ainda sem efeito.
     Ignorado(Vec<u8>),
 }
@@ -67,15 +106,18 @@ impl Interpretador {
         self.estado = match std::mem::take(&mut self.estado) {
             Estado::Livre if matches!(b, DLE | ESC | FS | GS) => Estado::Comando(vec![b]),
             Estado::Livre => {
-                match saida.last_mut() {
-                    Some(Comando::Texto(n)) => *n += 1,
-                    _ => saida.push(Comando::Texto(1)),
+                match (b, saida.last_mut()) {
+                    (b'\t', _) => saida.push(Comando::Tabular),
+                    (b'\n', _) => saida.push(Comando::AvancarLinhas(1)),
+                    (..b' ' | 0x7F, _) => {}
+                    (_, Some(Comando::Texto(texto))) => texto.push(b),
+                    _ => saida.push(Comando::Texto(vec![b])),
                 }
                 Estado::Livre
             }
             Estado::Comando(mut c) => {
                 c.push(b);
-                if completo(&c) {
+                if c.len() >= tamanho(&c) {
                     executar(c, saida)
                 } else {
                     Estado::Comando(c)
@@ -98,39 +140,127 @@ fn pular(n: usize) -> Estado {
     }
 }
 
-fn completo(c: &[u8]) -> bool {
-    match c {
-        [GS, b'v'] | [GS, b'V'] | [GS, b'V', 65 | 66] | [ESC, b'a'] => false,
-        [GS, b'v', b'0', parametros @ ..] => parametros.len() == 5,
-        [ESC, b'p', parametros @ ..] => parametros.len() == 3,
-        [ESC | FS | GS, b'(', parametros @ ..] => parametros.len() == 3,
-        _ => c.len() > 1,
+/// Quantos bytes o comando tem, pelo que chegou dele até agora.
+fn tamanho(c: &[u8]) -> usize {
+    match *c {
+        // Terminam em zero.
+        [ESC, b'D', ref lista @ ..] => ate_o_zero(c, lista, 32),
+        [GS, b'k', 0..=6, ref dados @ ..] => ate_o_zero(c, dados, 255),
+        // Dizem quantos bytes vêm depois.
+        [GS, b'k', 65..=79, n, ..] => 4 + usize::from(n),
+        [GS, b'k', 65..=79] => 4,
+        [DLE, 0x14, 8, ..] => 10,
+        [ESC, b'W', ..] => 10,
+        [GS, b'v', b'0', ..] => 8,
+        [GS, b'8', ..] => 7,
+        [DLE, 0x14, ..] | [ESC, b'p' | b'*', ..] | [GS, b'^' | b'z', ..] => 5,
+        [ESC | FS | GS, b'(', ..] => 5,
+        [GS, b'V', 65 | 66 | 97 | 98 | 103 | 104, ..] => 4,
+        [ESC, b'$' | b'\\' | b'c', ..] => 4,
+        [GS, b'$' | b'*' | b'L' | b'P' | b'W' | b'\\', ..] => 4,
+        [FS, b'p' | b'S' | b'?', ..] => 4,
+        [DLE, 0x04 | 0x05, ..] => 3,
+        [ESC, b' ' | b'!' | b'%' | b'-' | b'3' | b'=' | b'?', ..] => 3,
+        [
+            ESC,
+            b'E' | b'G' | b'J' | b'K' | b'M' | b'R' | b'T' | b'U' | b'V',
+            ..,
+        ] => 3,
+        [ESC, b'a' | b'd' | b'e' | b'r' | b't' | b'u' | b'{', ..] => 3,
+        [GS, b'!' | b'/' | b'B' | b'H' | b'I' | b'T' | b'V', ..] => 3,
+        [
+            GS,
+            b'a' | b'b' | b'f' | b'h' | b'k' | b'r' | b'v' | b'w',
+            ..,
+        ] => 3,
+        [FS, b'!' | b'-' | b'C' | b'W', ..] => 3,
+        _ => 2,
+    }
+}
+
+/// O tamanho do comando `c`, cujos `dados` acabam em zero ou ao chegar ao máximo.
+fn ate_o_zero(c: &[u8], dados: &[u8], maximo: usize) -> usize {
+    if dados.last() == Some(&0) || dados.len() == maximo {
+        c.len()
+    } else {
+        c.len() + 1
     }
 }
 
 fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
+    let ligado = |n: u8| n & 1 != 0;
+    let dois = |baixo, alto| usize::from(u16::from_le_bytes([baixo, alto]));
     let comando = match c[..] {
         [GS, b'v', b'0', modo, xl, xh, yl, yh] => {
             return Imagem {
                 modo,
-                largura: u16::from_le_bytes([xl, xh]).into(),
-                linhas: u16::from_le_bytes([yl, yh]).into(),
+                largura: dois(xl, xh),
+                linhas: dois(yl, yh),
                 linha: Vec::new(),
                 pacote: Pacote::Controle,
             }
             .continuar();
         }
-        [GS, b'V', 65 | 66, n] => Comando::AvancarECortar(n.into()),
-        [GS, b'V', _] => Comando::Cortar,
+        [GS, b'V', _, n] => Comando::AvancarECortar(n.into()),
+        [GS, b'V', _] | [ESC, b'i' | b'm'] => Comando::Cortar,
+        [ESC, b'd', n] => Comando::AvancarLinhas(n.into()),
+        [ESC, b'J', n] => Comando::AvancarPontos(n.into()),
+        [ESC, b'2'] => Comando::EntreLinhas(None),
+        [ESC, b'3', n] => Comando::EntreLinhas(Some(n.into())),
+        [ESC, b' ', n] => Comando::EntreLetras(n.into()),
+        [ESC, b't', n] => Comando::PaginaDeCodigo(n),
+        // Vários estilos de uma vez, um por bit.
+        [ESC, b'!', n] => {
+            saida.push(Comando::Fonte(if ligado(n) { Fonte::B } else { Fonte::A }));
+            saida.push(Comando::Negrito(ligado(n >> 3)));
+            saida.push(Comando::Tamanho {
+                largura: if ligado(n >> 5) { 2 } else { 1 },
+                altura: if ligado(n >> 4) { 2 } else { 1 },
+            });
+            Comando::Sublinhado((n >> 7).into())
+        }
+        [ESC, b'M', n] => Comando::Fonte(match n {
+            0 | b'0' => Fonte::A,
+            _ => Fonte::B,
+        }),
+        [ESC, b'E' | b'G', n] => Comando::Negrito(ligado(n)),
+        [ESC, b'-', n] => Comando::Sublinhado(match n {
+            1 | b'1' => 1,
+            2 | b'2' => 2,
+            _ => 0,
+        }),
+        [GS, b'B', n] => Comando::Invertido(ligado(n)),
+        [GS, b'!', n] => Comando::Tamanho {
+            largura: usize::from(n >> 4 & 7) + 1,
+            altura: usize::from(n & 7) + 1,
+        },
+        [ESC, b'D', ref paradas @ ..] => Comando::Tabulacoes(paradas.to_vec()),
+        [ESC, b'$', nl, nh] => Comando::IrPara(dois(nl, nh)),
+        [ESC, b'\\', nl, nh] => Comando::Andar(i16::from_le_bytes([nl, nh]).into()),
+        [GS, b'L', nl, nh] => Comando::Margem(dois(nl, nh)),
+        [GS, b'W', nl, nh] => Comando::Area(dois(nl, nh)),
         [ESC, b'a', n] => Comando::Alinhar(match n {
             1 | b'1' => Alinhamento::Centro,
             2 | b'2' => Alinhamento::Direita,
             _ => Alinhamento::Esquerda,
         }),
         [ESC, b'@'] => Comando::Reiniciar,
+        // Os dados que vêm depois destes também são ignorados.
         [_, b'(', _, nl, nh] => {
             saida.push(Comando::Ignorado(c));
-            return pular(u16::from_le_bytes([nl, nh]).into());
+            return pular(dois(nl, nh));
+        }
+        [ESC, b'*', modo, nl, nh] => {
+            saida.push(Comando::Ignorado(c));
+            return pular(dois(nl, nh) * if modo >= 32 { 3 } else { 1 });
+        }
+        [GS, b'*', x, y] => {
+            saida.push(Comando::Ignorado(c));
+            return pular(usize::from(x) * usize::from(y) * 8);
+        }
+        [GS, b'8', _, a, b, d, e] => {
+            saida.push(Comando::Ignorado(c));
+            return pular(u32::from_le_bytes([a, b, d, e]) as usize);
         }
         _ => Comando::Ignorado(c),
     };
@@ -321,5 +451,52 @@ mod tests {
         assert_eq!(imagem(1), [linha(true)]);
         assert_eq!(imagem(2), [linha(false), linha(false)]);
         assert_eq!(imagem(3), [linha(true), linha(true)]);
+    }
+
+    #[test]
+    fn separa_o_texto_dos_comandos() {
+        assert_eq!(
+            ler(b"um\tdois\r\n\x1BE\x01tr\x88s\x07\x1Bd\x02"),
+            [
+                Comando::Texto(b"um".into()),
+                Comando::Tabular,
+                Comando::Texto(b"dois".into()),
+                Comando::AvancarLinhas(1),
+                Comando::Negrito(true),
+                Comando::Texto(b"tr\x88s".into()),
+                Comando::AvancarLinhas(2),
+            ]
+        );
+    }
+
+    /// Os dados dos comandos que ainda não fazem nada não podem sair como letras.
+    #[test]
+    fn dados_de_comandos_ignorados_nao_viram_texto() {
+        let comandos: [&[u8]; 17] = [
+            b"\x1D(k\x05\x001P0AB",
+            b"\x1D8L\x03\x00\x00\x00ABC",
+            b"\x1Dk\x04ABC\x00",
+            b"\x1DkI\x05{BABC",
+            b"\x1DkI\x00",
+            b"\x1DhA",
+            b"\x1DwA",
+            b"\x1DHA",
+            b"\x1DfA",
+            b"\x1D*\x01\x01ABCDEFGH",
+            b"\x1B*\x00\x03\x00ABC",
+            b"\x1B*!\x02\x00ABCDEF",
+            b"\x1BWABCDEFGH",
+            b"\x1BRA",
+            b"\x1C.",
+            b"\x10\x04A",
+            b"\x10\x14ABC",
+        ];
+        for comando in comandos {
+            let saida = ler(&[comando, b"ok"].concat());
+            let [Comando::Ignorado(_), texto] = &saida[..] else {
+                panic!("{comando:02X?} virou {saida:02X?}");
+            };
+            assert_eq!(*texto, Comando::Texto(b"ok".into()));
+        }
     }
 }
