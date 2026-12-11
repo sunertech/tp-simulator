@@ -7,6 +7,7 @@
 mod barras;
 mod codigos;
 mod controles;
+mod escbema;
 mod escpos;
 mod fonte;
 mod imagem;
@@ -24,7 +25,7 @@ use rune::{App, AppSpec, Tx, WindowOptions};
 
 use crate::escpos::Interpretador;
 use crate::impressora::Impressora;
-use crate::modelo::ELGIN_I9;
+use crate::modelo::{ELGIN_I9, Modelo};
 use crate::servidor::{Evento, Servidor};
 
 pub struct State {
@@ -71,8 +72,14 @@ impl State {
 
     pub fn desligar(&mut self) {
         self.servidor = None;
-        self.interpretador.interromper();
+        self.interpretador.desligar();
         self.impressora.desligar();
+    }
+
+    /// Os bytes que estavam pela metade se perdem, como ao trocar a impressora com o cabo ligado.
+    pub fn trocar_modelo(&mut self, modelo: &'static Modelo) {
+        self.interpretador = Interpretador::novo(modelo);
+        self.impressora.trocar_modelo(modelo);
     }
 
     fn receber(&mut self, evento: Evento) {

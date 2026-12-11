@@ -79,7 +79,7 @@ fn desenhar(s: &State, i: usize) -> El {
         Conteudo::Linhas(linhas) => {
             let altura_da_imagem = quantas(s, linhas) as f32 * ESCALA;
             let imagem = el()
-                .size(modelo.impressao as f32 * ESCALA, altura_da_imagem)
+                .size(modelo.papel as f32 * ESCALA, altura_da_imagem)
                 .pixels(&imagem(s, trecho.id, linhas));
             linha.child(
                 el().size(modelo.papel as f32 * ESCALA, altura(s, trecho))
@@ -95,7 +95,7 @@ fn desenhar(s: &State, i: usize) -> El {
 }
 
 fn quantas(s: &State, linhas: &[u8]) -> usize {
-    linhas.len() / (s.impressora.modelo().impressao / 8)
+    linhas.len() / (s.impressora.modelo().papel / 8)
 }
 
 fn altura(s: &State, trecho: &Trecho) -> f32 {
@@ -121,7 +121,7 @@ fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
         .flat_map(|ponto| if ponto { COR_DA_TINTA } else { COR_DO_PAPEL })
         .collect();
     let imagem = Pixels::from_rgba(
-        s.impressora.modelo().impressao as u32,
+        s.impressora.modelo().papel as u32,
         quantas(s, linhas) as u32,
         rgba,
     );

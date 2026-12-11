@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: etapas 1 a 4 prontas. A próxima é a 5.
+Situação: as cinco etapas estão prontas.
 
 ## A janela
 
@@ -31,7 +31,8 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Cortar.** Separa o cupom atual e começa outro.
 - **Desligar.** Fecha a porta 9100: quem tentar imprimir recebe conexão recusada. O papel impresso
   continua na tela. O botão vira "Ligar".
-- **Menu de modelo.** Elgin i9 ativo; Bematech MP-4200 TH aparece desabilitado até a etapa 5.
+- **Menu de modelo.** Elgin i9 ou Bematech MP-4200 TH. Trocar é como desligar uma impressora e
+  ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
 - **Porta ocupada.** É o único aviso que aparece sem o mouse, porque sem ele nada imprimiria e não
   haveria explicação.
 
@@ -39,21 +40,23 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 
 ```text
 programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ──comandos──▶ impressora ──▶ papel ──▶ janela
-                       (thread)            ESC/POS                                    (pontos)  (rune)
+                       (thread)            ESC/POS e                                  (pontos)  (rune)
+                                           ESC/Bema
 ```
 
 | Módulo | Responsabilidade |
 |---|---|
-| `src/modelo.rs` | Dados de cada impressora: largura em pontos, velocidade, códigos de página, distância até a guilhotina. Trocar de modelo é trocar estes dados. |
+| `src/modelo.rs` | Dados de cada impressora: velocidade, distância até a guilhotina e, para cada conjunto de comandos, a largura de impressão, as fontes e os códigos de página. Trocar de modelo é trocar estes dados. |
 | `src/servidor.rs` | Abre e fecha a porta, atende uma conexão por vez, guarda os bytes até a impressora precisar deles. |
-| `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. |
+| `src/escpos.rs` | Transforma bytes em comandos. Não conhece janela nem rede. Sabe qual conjunto de comandos está em uso e traduz o ESC/POS. |
+| `src/escbema.rs` | Traduz o ESC/Bema, da Bematech. |
 | `src/impressora.rs` | Executa os comandos: guarda a configuração (fonte, alinhamento...), monta cada linha e a imprime no papel. |
 | `src/fonte.rs` | O desenho das letras, lido de [`fontes/`](../fontes/LEIAME.md). |
 | `src/pagina.rs` | Códigos de página: que letra cada byte significa. |
 | `src/barras.rs` | Códigos de barras. |
 | `src/codigos.rs` | QR Code e PDF417. |
 | `src/imagem.rs` | Imagens que saem no meio da linha e logos gravados. |
-| `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. |
+| `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. Cada linha tem a largura do papel, 80 mm, e cada conjunto de comandos imprime centralizado nela. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
 | `src/main.rs` | Junta tudo: liga, desliga e, a cada quadro, leva os bytes do servidor até o papel. |
@@ -149,6 +152,83 @@ Os demais comandos são ignorados, sem que os dados deles saiam como texto. Os m
 fazer falta: modo página (`ESC L`), texto girado (`ESC V`), acentos por país (`ESC R`) e os códigos
 GS1 e Aztec.
 
+## O que a Bematech MP-4200 TH precisa entender
+
+Do manual do programador da MP-4200 TH, revisão 1.0 de 2010. O manual não fica no repositório, por
+causa dos direitos autorais.
+
+A MP-4200 TH entende dois conjuntos de comandos: o ESC/Bema, próprio da Bematech e de fábrica, e o
+ESC/POS. Cada um tem largura, fontes e códigos de página próprios:
+
+| Item | ESC/Bema | ESC/POS |
+|---|---|---|
+| Largura de impressão | 72 mm = 576 pontos | 73,6 mm = 588 pontos |
+| Fontes | 12×24 (48 colunas) e condensada de 9 pontos (64) | C 14×24 (42 colunas) e D 10,5×24 (56) |
+| Códigos de página (`ESC t`) | 2 PC850 (padrão), 3 PC437, 4 PC860, 5 PC858, 6 PC866, 8 UTF-8 | 0 PC437, 2 PC850 (padrão), 3 PC860, 17 PC866, 19 PC858 |
+| Código de barras | 162 pontos de altura, legenda em cima | 192 pontos, sem legenda |
+| Unidade de `ESC J`, `ESC 3` e `GS V 66` | ponto (e o `ESC J n` avança n − 48) | meio ponto |
+
+O papel é de 80 mm, como na i9, e cada conjunto imprime centralizado nele.
+
+### Trocar de conjunto
+
+Os comandos `GS F9` valem nos dois conjuntos:
+
+| Comando | Bytes | Função |
+|---|---|---|
+| `GS F9 '5' n` | `1D F9 35 n` | Grava o conjunto e passa a usá-lo: 0 é ESC/Bema, 1 é ESC/POS. |
+| `GS F9 SP n` | `1D F9 20 n` | Troca até desligar. |
+| `GS F9 1F 31` | `1D F9 1F 31` | Volta ao conjunto anterior. |
+| `GS F9 C 0` | `1D F9 43 00` | Responde qual está em uso: `00` ESC/Bema, `01` ESC/POS. |
+| `GS F8 1` | `1D F8 31` | Estado em 5 bytes. O quarto também diz o conjunto. |
+
+Desligar no botão volta ao conjunto gravado. O manual não diz se o `GS F9 '5'` troca na hora ou só
+ao ligar de novo; o simulador troca na hora, porque há programas que contam com isso.
+
+### Comandos que o driver do Linux envia
+
+Obtidos rodando o driver instalado nesta máquina (`/opt/bematech`, `MP4200_80mm.ppd` 1.4, filtro
+`rastertobema`). Como o da i9, ele transforma tudo em imagem, mas no ESC/POS:
+
+| Comando | Bytes | Função |
+|---|---|---|
+| `GS F9 SP 1` | `1D F9 20 31` | Passa para o ESC/POS até desligar |
+| `ESC $` | `1B 24` | Posição na linha, em pontos |
+| `ESC * 33` | `1B 2A 21` | Faixa de imagem de 24 pontos |
+| `ESC J` | `1B 4A` | Avança em meios pontos: 48 por faixa |
+| `GS V 66` | `1D 56 42` | Avança até a guilhotina e corta |
+| `ESC p` | `1B 70` | Abre as duas gavetas |
+
+Amostras reais em `tests/fixtures/bematech-mp4200/`. Pelo `cupsfilter`, o caminho do PDF
+(`bemafilters.sh`) não gera nada; o do raster funciona. Para gerar outra:
+
+```sh
+zcat /opt/bematech/ppds/MP4200_80mm.ppd.gz | grep -v bemafilters.sh > mp4200-raster.ppd
+/usr/sbin/cupsfilter -p mp4200-raster.ppd -m printer/foo -e arquivo.txt > saida.bin
+```
+
+### Comandos do ESC/Bema
+
+| Comando | Função |
+|---|---|
+| `ESC t`, `ESC R` | Código de página. O `ESC t 8` liga o UTF-8. |
+| `SI`, `ESC SI`, `DC2`, `ESC H`, `ESC P` | Liga e desliga a condensada |
+| `ESC E`, `ESC F`, `ESC 4`, `ESC 5`, `ESC -`, `ESC S`, `ESC T`, `ESC !` | Negrito, itálico, sublinhado, sobrescrito e subscrito |
+| `ESC W`, `ESC d` | Largura e altura dupla |
+| `SO`, `ESC SO`, `DC4`, `ESC V` | Largura e altura dupla só até o fim da linha |
+| `ESC a`, `ESC l`, `ESC Q`, `HT`, `ESC D`, `ESC $`, `ESC f 0` | Alinhamento, margens em letras, tabulação e posição na linha |
+| `LF`, `ESC J`, `ESC A`, `ESC f 1`, `ESC 2`, `ESC 3` | Avanço do papel e espaço entre linhas |
+| `CR`, `ESC z` | Com `ESC z 1`, o `CR` também avança uma linha |
+| `CAN`, `STX` | Apaga a linha que ainda não saiu |
+| `ESC i`, `ESC w`, `ESC m` | Corte |
+| `GS k`, `GS h`, `GS w`, `GS H`, `GS f` | Código de barras: os do ESC/POS e mais ISBN, MSI e Plessey. Também QR Code e PDF417. |
+| `ESC K`, `ESC *`, `GS v 0`, `FS q`, `FS p`, `GS *`, `GS /` | Imagem e logo gravado |
+| `ENQ`, `GS F8`, `GS F9 '` | Consulta de estado e de informações da impressora |
+| `ESC @` | Volta à configuração inicial, sem mudar de conjunto |
+
+No ESC/POS, a MP-4200 TH segue o padrão da Epson, com as fontes, as páginas e a unidade de meio
+ponto da tabela acima. O `ESC R` escolhe o código de página, e não acentos por país.
+
 ## Etapas
 
 Cada uma termina com algo que dá para usar.
@@ -163,7 +243,10 @@ Cada uma termina com algo que dá para usar.
 4. **O resto do ESC/POS (pronta).** Códigos de barras, QR Code, imagem `ESC *`, logo gravado, consulta de
    estado.
    *Pronto quando:* um QR Code impresso é lido pela câmera do celular.
-5. **Bematech MP-4200 TH.** Novo conjunto de dados em `modelo.rs` e os comandos próprios dela.
+5. **Bematech MP-4200 TH (pronta).** Novo conjunto de dados em `modelo.rs` e os comandos próprios
+   dela: o ESC/Bema e a troca entre ele e o ESC/POS.
+   *Pronto quando:* a amostra do driver gera exatamente os pontos que ele enviou, e um cupom em
+   ESC/Bema com acentos em UTF-8 sai alinhado.
 
 ## Pontos em aberto
 
@@ -172,12 +255,15 @@ Cada uma termina com algo que dá para usar.
   máquina. O padrão é `0.0.0.0:9100`, que aceita celular e outros computadores da rede.
 - **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
   corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
-  O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9.
-- **Velocidade.** O manual só diz a máxima: 300 mm/s. O simulador usa a metade, uma estimativa.
+  O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9. O manual da MP-4200 TH
+  também não informa, e ela usa os mesmos 12 mm.
+- **Velocidade.** O manual só diz a máxima: 300 mm/s. O simulador usa a metade, uma estimativa. Na
+  MP-4200 TH, a máxima é 250 mm/s, e o simulador usa 125 mm/s.
 - **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
-  nas impressoras ESC/POS.
-- **Fonte dos caracteres.** A original da Elgin não é pública, então o desenho das letras difere do
-  real. A terceira fonte da i9 (9×24) sai como a 9×17.
+  nas impressoras ESC/POS. Na MP-4200 TH anda 1/6 de polegada, a linha padrão do manual.
+- **Fonte dos caracteres.** As originais da Elgin e da Bematech não são públicas, então o desenho das
+  letras difere do real. A terceira fonte da i9 (9×24) sai como a 9×17, e a condensada do ESC/Bema,
+  cuja altura o manual não informa, também.
 - **Códigos de página.** Os números do `ESC t` são os da Epson: o manual da i9 lista as páginas na
   mesma ordem, mas sem números, e não diz qual é a padrão. Convém conferir em uma i9. Faltam a
   japonesa (Katakana), as tailandesas (KU42, TIS11, TIS18) e a árabe (PC720).
@@ -187,8 +273,26 @@ Cada uma termina com algo que dá para usar.
   a i9 aceita sem.
 - **Códigos pequenos.** Com módulo de 2 pontos, um QR Code ou código de barras pode não ser lido na
   tela em tamanho normal. No papel seria.
-- **Logos gravados** somem ao fechar o programa. Na impressora real ficam.
-- **Driver da MP-4200 TH.** O instalado nesta máquina está quebrado: aponta para `/opt/bematech`,
-  que não existe. Será preciso reinstalá-lo antes da etapa 5.
+- **Logos gravados** somem ao fechar o programa. Na impressora real ficam. O mesmo vale para o
+  conjunto de comandos gravado na MP-4200 TH, que também se perde ao trocar de modelo.
+- **`ESC J` no meio da linha, na MP-4200 TH.** O driver envia a posição (`ESC $`) de alguns pedaços
+  de imagem antes do `ESC J`, e a imagem depois. Como o manual diz que o `ESC J` volta ao começo da
+  linha, esses pedaços saem à esquerda. Na amostra, são 7, e caem sobre letras já impressas, sem
+  mudar o cupom. Convém conferir em uma MP-4200 TH.
+- **Meio ponto no ESC/POS da MP-4200 TH.** O manual não documenta o `ESC 3` nesse conjunto. O
+  simulador usa meio ponto, como no `ESC J` e no `GS V 66`, o que bate com o driver.
+- **QR Code na MP-4200 TH.** O manual não traz QR Code. No ESC/Bema, o simulador segue o comando
+  que os programas usam (`GS k Q`), e os dados acabam no primeiro byte zero, porque há programas que
+  o contam no tamanho. No ESC/POS, segue o padrão da Epson.
+- **Respostas da MP-4200 TH.** O `ENQ` responde `29h`: ligada, com papel e cabeça abaixada, segundo
+  um exemplo calculado a partir do manual. O número de série, a data e as versões que o `GS F9 '`
+  devolve são inventados.
+- **Code 128 no ESC/Bema.** O manual não diz como escolher o subconjunto. Sem o `{A`, `{B` ou `{C`
+  no começo, o simulador usa o B. O Code 39 sai sem o dígito verificador que o manual diz que a
+  impressora calcula.
+- **O que falta na MP-4200 TH:** a página padrão e a largura do papel gravadas (`GS F9 '7'` e
+  `GS F9 '!'`), as páginas árabe e hebraica e as chinesas e japonesas, o modo de despejo em
+  hexadecimal (`ESC x`), a impressão de cabeça para baixo (`ESC }`), o micro QR e o avanço de página
+  (`FF`). O `DEL` deveria apagar a letra anterior; no simulador, só é descartado.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em
   todas as linhas ao mesmo tempo.

@@ -6,6 +6,7 @@ use rune::{Color, El, Icon, Phase, ResizeEdge, Tx, col, el, icon, row, spacer, t
 
 use crate::State;
 use crate::escpos::Comando;
+use crate::modelo::MODELOS;
 use crate::view::{ROLAGEM, cor};
 
 const FUNDO: &str = "#17181B";
@@ -147,15 +148,19 @@ pub fn menu(s: &State) -> El {
             .role("menuitem")
             .child(text(nome).color(cor(tinta)).grow(1.0))
     };
-    let atual = item("modelo-atual", s.impressora.modelo().nome, BRANCO)
-        .fill(Color::WHITE.alpha(0.1))
-        .child(icon(&ESCOLHIDO, 18.0).color(cor(BRANCO)))
-        .on_press(fechar_menu);
-    let futuro = item("modelo-futuro", "Bematech MP-4200 TH", CINZA)
-        .focusable(false)
-        .disabled(true)
-        .hover_fill(Color::TRANSPARENT)
-        .child(text("em breve").color(cor(CINZA)));
+    let itens = MODELOS.map(|modelo| {
+        let item = item(modelo.chave, modelo.nome, BRANCO);
+        if std::ptr::eq(modelo, s.impressora.modelo()) {
+            item.fill(Color::WHITE.alpha(0.1))
+                .child(icon(&ESCOLHIDO, 18.0).color(cor(BRANCO)))
+                .on_press(fechar_menu)
+        } else {
+            item.on_press(move |s: &mut State| {
+                s.trocar_modelo(modelo);
+                fechar_menu(s);
+            })
+        }
+    });
     let lista = col()
         .key("menu")
         .role("menu")
@@ -164,11 +169,10 @@ pub fn menu(s: &State) -> El {
         .padding(6.0)
         .radius(10.0)
         .fill(cor(FUNDO))
-        // O clique em um item desabilitado para aqui, em vez de chegar ao fundo, que fecha o menu.
+        // O clique entre os itens para aqui, em vez de chegar ao fundo, que fecha o menu.
         .on_background_press(|_: &mut State| {})
         .on_escape(|s: &mut State, _| fechar_menu(s))
-        .child(atual)
-        .child(futuro);
+        .children(itens);
     el().key("fora-do-menu")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .on_background_press(fechar_menu)
@@ -283,6 +287,7 @@ fn so_ligada(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modelo::ELGIN_I9;
     use crate::papel::Conteudo;
     use crate::servidor::Servidor;
     use crate::view::view;
@@ -347,7 +352,7 @@ mod tests {
         let trechos = rt.state.impressora.papel().trechos().iter();
         trechos
             .map(|t| match &t.conteudo {
-                Conteudo::Linhas(l) => l.len() / 72,
+                Conteudo::Linhas(l) => l.len() / (ELGIN_I9.papel / 8),
                 Conteudo::Corte => 0,
             })
             .sum()
@@ -422,9 +427,26 @@ mod tests {
     }
 
     #[test]
+    fn trocar_de_modelo_mantem_o_papel() {
+        let mut rt = abrir();
+        clicar(&mut rt, "avancar");
+        let antes = pontos(&rt);
+        clicar(&mut rt, "modelo");
+        clicar(&mut rt, "bematech-mp4200-th");
+        esperar(&mut rt, 1.0);
+        assert_eq!(rt.state.impressora.modelo().nome, "Bematech MP-4200 TH");
+        assert!(elemento(&rt, "menu").is_none());
+        assert_eq!(pontos(&rt), antes);
+
+        clicar(&mut rt, "modelo");
+        clicar(&mut rt, "elgin-i9");
+        assert_eq!(rt.state.impressora.modelo().nome, "Elgin i9");
+    }
+
+    #[test]
     fn o_menu_abre_e_fecha() {
         let fechar: [fn(&mut Janela); 5] = [
-            |rt| clicar(rt, "modelo-atual"),
+            |rt| clicar(rt, "elgin-i9"),
             |rt| clicar(rt, "modelo"),
             |rt| {
                 rt.key(KeyEvent {
@@ -442,11 +464,6 @@ mod tests {
             let mut rt = abrir();
             clicar(&mut rt, "modelo");
             assert!(elemento(&rt, "menu").is_some());
-            clicar(&mut rt, "modelo-futuro");
-            assert!(
-                elemento(&rt, "menu").is_some(),
-                "ainda não dá para escolher"
-            );
             fechar(&mut rt);
             esperar(&mut rt, 1.0);
             assert!(elemento(&rt, "menu").is_none(), "jeito {i} de fechar");

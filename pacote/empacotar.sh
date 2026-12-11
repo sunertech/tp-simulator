@@ -41,7 +41,8 @@ case $plataforma in
 esac
 
 cp pacote/LEIAME.md "$pasta/"
-cp tests/fixtures/texto/cupom.bin tests/fixtures/texto/codigos.bin "$pasta/exemplos/"
+cp tests/fixtures/texto/cupom.bin tests/fixtures/texto/codigos.bin tests/fixtures/texto/bematech.bin \
+    "$pasta/exemplos/"
 cp LICENSE "$pasta/licencas/TPSimulator.txt"
 cp fontes/OFL.TXT "$pasta/licencas/fonte-Terminus.txt"
 cp fontes/pdf417-LICENSE.txt "$pasta/licencas/tabela-PDF417.txt"

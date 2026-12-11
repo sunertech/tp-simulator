@@ -1,0 +1,12 @@
+             PADARIA EXEMPLO
+      Rua das Amostras, 100 - Centro
+         CNPJ 00.000.000/0000-00
+----------------------------------------
+PAO FRANCES KG   0,350 x 18,90      6,62
+CAFE COADO       2 x 5,00          10,00
+QUEIJO MINAS     3 x 4,50          13,50
+----------------------------------------
+TOTAL R$                           30,12
+Pix                                30,12
+----------------------------------------
+     CUPOM DE EXEMPLO SEM VALOR FISCAL

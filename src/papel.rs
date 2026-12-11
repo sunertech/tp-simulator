@@ -50,13 +50,14 @@ impl Papel {
     }
 
     fn bytes_por_linha(&self) -> usize {
-        self.modelo.impressao / 8
+        self.modelo.papel / 8
     }
 
-    /// Imprime uma linha, com estes pontos pretos. Os que passam da largura se perdem.
+    /// Imprime uma linha, com estes pontos pretos, contados da borda esquerda do papel. Os que
+    /// passam da largura se perdem.
     pub fn imprimir(&mut self, pretos: impl Iterator<Item = usize>) {
         let mut linha = vec![0; self.bytes_por_linha()];
-        for x in pretos.filter(|x| *x < self.modelo.impressao) {
+        for x in pretos.filter(|x| *x < self.modelo.papel) {
             linha[x / 8] |= 0x80 >> (x % 8);
         }
         self.sair(linha);
@@ -64,6 +65,12 @@ impl Papel {
 
     pub fn avancar(&mut self, linhas: usize) {
         self.sair(vec![0; linhas * self.bytes_por_linha()]);
+    }
+
+    /// Outra impressora, com o mesmo papel.
+    pub fn trocar_modelo(&mut self, modelo: &'static Modelo) {
+        assert_eq!(modelo.papel, self.modelo.papel);
+        self.modelo = modelo;
     }
 
     /// Corta onde a guilhotina está, sem avançar.

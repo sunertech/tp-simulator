@@ -1,13 +1,17 @@
-//! Transforma os bytes recebidos em comandos da impressora.
+//! Transforma os bytes recebidos em comandos da impressora. Aqui fica o ESC/POS e o que os dois
+//! conjuntos de comandos têm em comum; o ESC/Bema, que só a Bematech entende, está em `escbema.rs`.
 
 use crate::barras::Tipo;
-use crate::codigos::Correcao;
+use crate::codigos::{Correcao, Pdf417, Qr};
+use crate::escbema;
 use crate::imagem::Imagem;
+use crate::modelo::{Conjunto, ELGIN_I9, Modelo, Protocolo};
+use crate::pagina::Pagina;
 
-const DLE: u8 = 0x10;
-const ESC: u8 = 0x1B;
-const FS: u8 = 0x1C;
-const GS: u8 = 0x1D;
+pub const DLE: u8 = 0x10;
+pub const ESC: u8 = 0x1B;
+pub const FS: u8 = 0x1C;
+pub const GS: u8 = 0x1D;
 
 /// O resto de um comando maior que isso (1 MB) é tratado como texto.
 const COMANDO_MAXIMO: usize = 1 << 20;
@@ -27,6 +31,19 @@ pub enum Fonte {
     A,
     /// 9×17 pontos.
     B,
+    /// 14×24 pontos: a normal da Bematech no ESC/POS.
+    C,
+    /// 10,5×24 pontos: a menor da Bematech no ESC/POS.
+    D,
+}
+
+/// Letras com metade da altura, no alto ou no pé da linha.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Indice {
+    #[default]
+    Nenhum,
+    Sobrescrito,
+    Subscrito,
 }
 
 #[derive(Debug, PartialEq)]
@@ -46,6 +63,8 @@ pub enum Comando {
     AvancarPontos(usize),
     Fonte(Fonte),
     Negrito(bool),
+    /// Letras inclinadas.
+    Italico(bool),
     /// Espessura do traço. Zero tira o sublinhado.
     Sublinhado(usize),
     /// Letras brancas em fundo preto.
@@ -55,7 +74,16 @@ pub enum Comando {
         largura: usize,
         altura: usize,
     },
-    PaginaDeCodigo(u8),
+    /// Só a largura, sem mudar a altura.
+    Largura(usize),
+    /// Só a altura, sem mudar a largura.
+    Altura(usize),
+    /// Largura dupla até o fim da linha, ou não.
+    LargaNaLinha(bool),
+    /// Altura dupla até o fim da linha.
+    AltaNaLinha,
+    Indice(Indice),
+    PaginaDeCodigo(Pagina),
     EntreLetras(usize),
     /// Sem valor, volta ao padrão da impressora.
     EntreLinhas(Option<usize>),
@@ -65,11 +93,25 @@ pub enum Comando {
     IrPara(usize),
     /// Anda para a direita, ou para a esquerda se negativo.
     Andar(isize),
+    /// Anda tantas letras para a direita.
+    PularLetras(usize),
     Margem(usize),
+    /// A margem, em letras.
+    MargemEmLetras(usize),
     /// Largura da área impressa.
     Area(usize),
+    /// Onde a linha acaba, em letras a partir da borda. Zero volta à largura toda.
+    FimEmLetras(usize),
     Alinhar(Alinhamento),
+    /// Esquece a linha que ainda não foi impressa.
+    ApagarLinha,
     Reiniciar,
+    /// Passa a usar este conjunto de comandos, com a configuração inicial dele se ele mudou.
+    /// Gravado, é o que vale ao ligar.
+    Conjunto {
+        conjunto: &'static Conjunto,
+        gravar: bool,
+    },
     /// Uma imagem no meio do texto.
     ImagemNaLinha(Imagem),
     /// Guarda um logo. A chave é a que o programa escolheu.
@@ -87,6 +129,8 @@ pub enum Comando {
     AlturaDasBarras(usize),
     /// Largura da barra mais fina.
     ModuloDasBarras(usize),
+    /// Espaço à esquerda das barras.
+    MargemDasBarras(usize),
     /// Se escreve os dados acima e abaixo das barras.
     LegendaDasBarras {
         acima: bool,
@@ -97,6 +141,8 @@ pub enum Comando {
     CorrecaoDoQr(u8),
     DadosDoQr(Vec<u8>),
     ImprimirQr,
+    /// Imprime este QR Code, sem mudar a configuração.
+    Qr(Qr),
     ColunasDoPdf417(usize),
     LinhasDoPdf417(usize),
     ModuloDoPdf417(usize),
@@ -105,6 +151,11 @@ pub enum Comando {
     CorrecaoDoPdf417(Correcao),
     DadosDoPdf417(Vec<u8>),
     ImprimirPdf417,
+    /// Imprime este PDF417, com a altura das linhas em pontos, sem mudar a configuração.
+    Pdf417 {
+        codigo: Pdf417,
+        altura: usize,
+    },
     /// Envia estes bytes a quem está imprimindo.
     Responder(&'static [u8]),
     /// Envia o fabricante, o modelo...
@@ -118,13 +169,21 @@ pub enum Comando {
 }
 
 /// Os bytes chegam em pedaços, então o comando incompleto fica guardado até o próximo.
-#[derive(Default)]
 pub struct Interpretador {
+    modelo: &'static Modelo,
     estado: Estado,
+    /// O conjunto de comandos em uso.
+    conjunto: &'static Conjunto,
+    /// O que vale ao ligar: o de fábrica, ou o que um programa gravou.
+    gravado: &'static Conjunto,
+    /// Para onde volta quem trocou de conjunto só por um tempo.
+    anterior: &'static Conjunto,
+    /// O `ESC z` do ESC/Bema: o CR também avança a linha.
+    cr_avanca: bool,
 }
 
 #[derive(Default)]
-enum Estado {
+pub enum Estado {
     #[default]
     Livre,
     /// Um comando começou e ainda faltam bytes.
@@ -132,7 +191,25 @@ enum Estado {
     Faixa(Faixa),
 }
 
+impl Default for Interpretador {
+    fn default() -> Self {
+        Interpretador::novo(&ELGIN_I9)
+    }
+}
+
 impl Interpretador {
+    pub fn novo(modelo: &'static Modelo) -> Self {
+        let conjunto = &modelo.conjuntos[0];
+        Interpretador {
+            modelo,
+            estado: Estado::Livre,
+            conjunto,
+            gravado: conjunto,
+            anterior: conjunto,
+            cr_avanca: false,
+        }
+    }
+
     pub fn receber(&mut self, bytes: &[u8]) -> Vec<Comando> {
         let mut saida = Vec::new();
         for &b in bytes {
@@ -146,25 +223,40 @@ impl Interpretador {
         self.estado = Estado::Livre;
     }
 
+    /// Ao ligar de novo, vale o conjunto de comandos gravado.
+    pub fn desligar(&mut self) {
+        self.interromper();
+        (self.conjunto, self.anterior) = (self.gravado, self.gravado);
+        self.cr_avanca = false;
+    }
+
+    fn bema(&self) -> bool {
+        self.conjunto.protocolo == Protocolo::EscBema
+    }
+
     fn byte(&mut self, b: u8, saida: &mut Vec<Comando>) {
         self.estado = match std::mem::take(&mut self.estado) {
-            Estado::Livre if matches!(b, DLE | ESC | FS | GS) => Estado::Comando(vec![b]),
+            // O ESC/Bema não tem comandos com DLE.
+            Estado::Livre if matches!(b, ESC | FS | GS) || b == DLE && !self.bema() => {
+                Estado::Comando(vec![b])
+            }
             Estado::Livre => {
-                match (b, saida.last_mut()) {
-                    (b'\t', _) => saida.push(Comando::Tabular),
-                    (b'\n', _) => saida.push(Comando::AvancarLinhas(1)),
-                    (..b' ' | 0x7F, _) => {}
-                    (_, Some(Comando::Texto(texto))) => texto.push(b),
-                    _ => saida.push(Comando::Texto(vec![b])),
+                if b >= b' ' && b != 0x7F {
+                    match saida.last_mut() {
+                        Some(Comando::Texto(texto)) => texto.push(b),
+                        _ => saida.push(Comando::Texto(vec![b])),
+                    }
+                } else if let Some(comando) = self.controle(b) {
+                    saida.push(comando);
                 }
                 Estado::Livre
             }
             Estado::Comando(mut c) => {
                 c.push(b);
-                match tamanho(&c) {
+                match self.tamanho(&c) {
                     COMANDO_MAXIMO.. => Estado::Livre,
                     tamanho if tamanho > c.len() => Estado::Comando(c),
-                    _ => executar(c, saida),
+                    _ => self.executar(c, saida),
                 }
             }
             Estado::Faixa(mut faixa) => {
@@ -173,21 +265,116 @@ impl Interpretador {
             }
         };
     }
-}
 
-fn dois(baixo: u8, alto: u8) -> usize {
-    u16::from_le_bytes([baixo, alto]).into()
-}
+    /// Os bytes abaixo do espaço. Os que não são comandos se perdem.
+    fn controle(&self, b: u8) -> Option<Comando> {
+        match (self.conjunto.protocolo, b) {
+            (Protocolo::EscBema, _) => escbema::controle(b, self.cr_avanca, self.conjunto),
+            (Protocolo::EscPos, b'\t') => Some(Comando::Tabular),
+            (Protocolo::EscPos, b'\n') => Some(Comando::AvancarLinhas(1)),
+            (Protocolo::EscPos, _) => None,
+        }
+    }
 
-fn fonte(n: u8) -> Fonte {
-    match n {
-        0 | b'0' => Fonte::A,
-        _ => Fonte::B,
+    /// Quantos bytes o comando tem, pelo que chegou dele até agora.
+    fn tamanho(&self, c: &[u8]) -> usize {
+        if let Some(tamanho) = self.configuracao(c) {
+            return tamanho;
+        }
+        match self.conjunto.protocolo {
+            Protocolo::EscPos => tamanho(c),
+            Protocolo::EscBema => escbema::tamanho(c),
+        }
+    }
+
+    /// O tamanho, se é um dos comandos de configuração da Bematech, que valem nos dois conjuntos.
+    fn configuracao(&self, c: &[u8]) -> Option<usize> {
+        self.modelo
+            .bematech()
+            .then(|| escbema::tamanho_da_configuracao(c))
+            .flatten()
+    }
+
+    fn executar(&mut self, c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
+        if self.configuracao(&c).is_some() {
+            saida.extend(self.configurar(c));
+            return Estado::Livre;
+        }
+        match c[..] {
+            [ESC, b'z', n] if self.bema() => {
+                self.cr_avanca = n & 1 != 0;
+                return Estado::Livre;
+            }
+            [ESC, b'@'] => self.cr_avanca = false,
+            _ => {}
+        }
+        match self.conjunto.protocolo {
+            Protocolo::EscPos => executar(c, saida, self.modelo, self.conjunto),
+            Protocolo::EscBema => escbema::executar(c, saida, self.conjunto),
+        }
+    }
+
+    fn configurar(&mut self, c: Vec<u8>) -> Option<Comando> {
+        let protocolo = match c[..] {
+            [GS, 0xF9, b'5' | b' ', 0 | b'0'] => Some(Protocolo::EscBema),
+            [GS, 0xF9, b'5' | b' ', 1 | b'1'] => Some(Protocolo::EscPos),
+            [GS, 0xF9, 0x1F, _] => Some(self.anterior.protocolo),
+            _ => None,
+        };
+        let escolhido = protocolo.and_then(|p| self.modelo.conjunto(p));
+        match (c[1], c[2], escolhido) {
+            // Este fica gravado.
+            (0xF9, b'5', Some(conjunto)) => {
+                self.gravado = conjunto;
+                self.trocar(conjunto, true)
+            }
+            // Este vale até voltar com o próximo, ou até desligar.
+            (0xF9, b' ', Some(conjunto)) => {
+                self.anterior = self.conjunto;
+                self.trocar(conjunto, false)
+            }
+            (0xF9, 0x1F, Some(conjunto)) => self.trocar(conjunto, false),
+            (0xF9, b'C', _) => Some(Comando::Responder(if self.bema() { &[0] } else { &[1] })),
+            (0xF8, b'1', _) => Some(Comando::Responder(escbema::estado(self.bema()))),
+            (0xF9, b'\'', _) => escbema::informacao(c[3]).map(Comando::Responder),
+            _ => Some(Comando::Ignorado(c)),
+        }
+    }
+
+    /// A impressora só precisa saber se o conjunto mudou ou foi gravado.
+    fn trocar(&mut self, conjunto: &'static Conjunto, gravar: bool) -> Option<Comando> {
+        let mudou = conjunto.protocolo != self.conjunto.protocolo;
+        if mudou {
+            self.cr_avanca = false;
+        }
+        self.conjunto = conjunto;
+        (mudou || gravar).then_some(Comando::Conjunto { conjunto, gravar })
     }
 }
 
+pub fn dois(baixo: u8, alto: u8) -> usize {
+    u16::from_le_bytes([baixo, alto]).into()
+}
+
+pub fn alinhamento(n: u8) -> Alinhamento {
+    match n {
+        1 | b'1' => Alinhamento::Centro,
+        2 | b'2' => Alinhamento::Direita,
+        _ => Alinhamento::Esquerda,
+    }
+}
+
+/// A página com este número no `ESC t`.
+pub fn pagina(conjunto: &Conjunto, n: u8) -> Option<Pagina> {
+    let paginas = conjunto.paginas.iter();
+    paginas
+        .copied()
+        .find(|(numero, _)| *numero == n)
+        .map(|(_, p)| p)
+}
+
 /// Quantos bytes o comando tem, pelo que chegou dele até agora.
-fn tamanho(c: &[u8]) -> usize {
+pub fn tamanho(c: &[u8]) -> usize {
     match *c {
         // Terminam em zero.
         [ESC, b'D', ref lista @ ..] => ate_o_zero(c, lista, 32),
@@ -249,7 +436,7 @@ fn tamanho_dos_logos(quantos: u8, logos: &[u8]) -> usize {
 }
 
 /// O tamanho do comando `c`, cujos `dados` acabam em zero ou ao chegar ao máximo.
-fn ate_o_zero(c: &[u8], dados: &[u8], maximo: usize) -> usize {
+pub fn ate_o_zero(c: &[u8], dados: &[u8], maximo: usize) -> usize {
     if dados.last() == Some(&0) || dados.len() == maximo {
         c.len()
     } else {
@@ -257,30 +444,42 @@ fn ate_o_zero(c: &[u8], dados: &[u8], maximo: usize) -> usize {
     }
 }
 
-fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
+fn executar(
+    c: Vec<u8>,
+    saida: &mut Vec<Comando>,
+    modelo: &Modelo,
+    conjunto: &'static Conjunto,
+) -> Estado {
+    if let Some(estado) = imagem(&c, saida) {
+        return estado;
+    }
     let ligado = |n: u8| n & 1 != 0;
+    let fonte = |n: u8| conjunto.fontes[usize::from(!matches!(n, 0 | b'0'))];
+    // O avanço do papel, que em algumas impressoras se conta em meios pontos.
+    let vertical = |n: u8| match conjunto.meio_ponto {
+        true => usize::from(n).div_ceil(2),
+        false => n.into(),
+    };
     let comando = match c[..] {
-        [GS, b'v', b'0', modo, xl, xh, yl, yh] => {
-            return Faixa {
-                modo,
-                largura: dois(xl, xh),
-                linhas: dois(yl, yh),
-                linha: Vec::new(),
-                pacote: Pacote::Controle,
-            }
-            .continuar();
-        }
-        [GS, b'V', _, n] => Comando::AvancarECortar(n.into()),
+        [GS, b'V', _, n] => Comando::AvancarECortar(vertical(n)),
         [GS, b'V', _] | [ESC, b'i' | b'm'] => Comando::Cortar,
         [ESC, b'd', n] => Comando::AvancarLinhas(n.into()),
-        [ESC, b'J', n] => Comando::AvancarPontos(n.into()),
+        [ESC, b'J', n] => Comando::AvancarPontos(vertical(n)),
         [ESC, b'2'] => Comando::EntreLinhas(None),
-        [ESC, b'3', n] => Comando::EntreLinhas(Some(n.into())),
+        [ESC, b'3', n] => Comando::EntreLinhas(Some(vertical(n))),
         [ESC, b' ', n] => Comando::EntreLetras(n.into()),
-        [ESC, b't', n] => Comando::PaginaDeCodigo(n),
+        [ESC, b't', n] => match pagina(conjunto, n) {
+            Some(pagina) => Comando::PaginaDeCodigo(pagina),
+            None => Comando::Ignorado(c),
+        },
+        // Na Bematech escolhe a página de código, e não as letras de um país.
+        [ESC, b'R', n] if modelo.bematech() => match escbema::pagina_do_esc_r(n) {
+            Some(pagina) => Comando::PaginaDeCodigo(pagina),
+            None => Comando::Ignorado(c),
+        },
         // Vários estilos de uma vez, um por bit.
         [ESC, b'!', n] => {
-            saida.push(Comando::Fonte(if ligado(n) { Fonte::B } else { Fonte::A }));
+            saida.push(Comando::Fonte(conjunto.fontes[usize::from(ligado(n))]));
             saida.push(Comando::Negrito(ligado(n >> 3)));
             saida.push(Comando::Tamanho {
                 largura: if ligado(n >> 5) { 2 } else { 1 },
@@ -305,11 +504,7 @@ fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
         [ESC, b'\\', nl, nh] => Comando::Andar(i16::from_le_bytes([nl, nh]).into()),
         [GS, b'L', nl, nh] => Comando::Margem(dois(nl, nh)),
         [GS, b'W', nl, nh] => Comando::Area(dois(nl, nh)),
-        [ESC, b'a', n] => Comando::Alinhar(match n {
-            1 | b'1' => Alinhamento::Centro,
-            2 | b'2' => Alinhamento::Direita,
-            _ => Alinhamento::Esquerda,
-        }),
+        [ESC, b'a', n] => Comando::Alinhar(alinhamento(n)),
         [ESC, b'@'] => Comando::Reiniciar,
         [GS, b'k', m @ 0..=6, ref dados @ .., 0] => barras(m, dados),
         [GS, b'k', m @ 65..=73, _, ref dados @ ..] => barras(m - 65, dados),
@@ -338,6 +533,34 @@ fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
             Some(comando) => comando,
             None => Comando::Ignorado(c),
         },
+        // O servidor já respondeu.
+        [DLE, 0x04, _] => return Estado::Livre,
+        // Com papel, e com a gaveta fechada.
+        [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
+        [GS, b'r', 2 | b'2'] => Comando::Responder(&[1]),
+        [GS, b'a', 0] => return Estado::Livre,
+        [GS, b'a', _] => Comando::Responder(&[0x14, 0, 0, 0x0F]),
+        [GS, b'I', n] => Comando::Identificar(n),
+        _ => Comando::Ignorado(c),
+    };
+    saida.push(comando);
+    Estado::Livre
+}
+
+/// As imagens e os logos, que são iguais nos dois conjuntos de comandos.
+pub fn imagem(c: &[u8], saida: &mut Vec<Comando>) -> Option<Estado> {
+    let ligado = |n: u8| n & 1 != 0;
+    let comando = match *c {
+        [GS, b'v', b'0', modo, xl, xh, yl, yh] => {
+            let faixa = Faixa {
+                modo,
+                largura: dois(xl, xh),
+                linhas: dois(yl, yh),
+                linha: Vec::new(),
+                pacote: Pacote::Controle,
+            };
+            return Some(faixa.continuar());
+        }
         [FS, b'q', n, ref logos @ ..] => {
             let mut logos = logos;
             for n in 1..=n {
@@ -349,7 +572,7 @@ fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
                     logos = resto;
                 }
             }
-            return Estado::Livre;
+            return Some(Estado::Livre);
         }
         [FS, b'p', n, m] => Comando::ImprimirLogo {
             chave: [0, n],
@@ -370,25 +593,18 @@ fn executar(c: Vec<u8>, saida: &mut Vec<Comando>) -> Estado {
             let imagem = Imagem::em_colunas(bytes, dados);
             Comando::ImagemNaLinha(imagem.ampliar(if ligado(modo) { 1 } else { 2 }, 3 / bytes))
         }
-        // O servidor já respondeu.
-        [DLE, 0x04, _] => return Estado::Livre,
-        // Com papel, e com a gaveta fechada.
-        [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
-        [GS, b'r', 2 | b'2'] => Comando::Responder(&[1]),
-        [GS, b'a', 0] => return Estado::Livre,
-        [GS, b'a', _] => Comando::Responder(&[0x14, 0, 0, 0x0F]),
-        [GS, b'I', n] => Comando::Identificar(n),
-        _ => Comando::Ignorado(c),
+        _ => return None,
     };
     saida.push(comando);
-    Estado::Livre
+    Some(Estado::Livre)
 }
 
 /// As chaves, entre os logos, das imagens que não são gravadas.
 const BAIXADO: [u8; 2] = [1, 0];
 const PROVISORIO: [u8; 2] = [1, 1];
 
-fn barras(tipo: u8, dados: &[u8]) -> Comando {
+/// Do 0 ao 8: UPC-A, UPC-E, EAN-13, EAN-8, Code 39, ITF, Codabar, Code 93 e Code 128.
+pub fn barras(tipo: u8, dados: &[u8]) -> Comando {
     use Tipo::*;
     let tipos = [
         UpcA, UpcE, Ean13, Ean8, Code39, Itf, Codabar, Code93, Code128,
@@ -446,7 +662,7 @@ fn logo(parametros: &[u8]) -> Option<Comando> {
 }
 
 /// Os dados de um `GS v 0`.
-struct Faixa {
+pub struct Faixa {
     modo: u8,
     /// Bytes por linha.
     largura: usize,
@@ -533,6 +749,7 @@ impl Faixa {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modelo::BEMATECH_MP4200_TH;
 
     const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
     const COMPRIMIDO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/comprimido.bin");
@@ -752,6 +969,185 @@ mod tests {
         assert_eq!(
             ler(gravado),
             [Comando::GravarLogo(*b"AB", seta), imprimir(*b"AB", 2, 1)]
+        );
+    }
+
+    const BEMA_PADRAO: &[u8] = include_bytes!("../tests/fixtures/bematech-mp4200/padrao.bin");
+
+    fn na_bematech(bytes: &[u8]) -> Vec<Comando> {
+        Interpretador::novo(&BEMATECH_MP4200_TH).receber(bytes)
+    }
+
+    fn conjunto(protocolo: Protocolo, gravar: bool) -> Comando {
+        let conjunto = BEMATECH_MP4200_TH.conjunto(protocolo).unwrap();
+        Comando::Conjunto { conjunto, gravar }
+    }
+
+    #[test]
+    fn le_o_que_o_driver_da_bematech_envia() {
+        let comandos = na_bematech(BEMA_PADRAO);
+        assert_eq!(comandos[0], conjunto(Protocolo::EscPos, false));
+        let conta = |f: fn(&Comando) -> bool| comandos.iter().filter(|c| f(c)).count();
+        assert_eq!(conta(|c| matches!(c, Comando::ImagemNaLinha(_))), 418);
+        assert_eq!(conta(|c| matches!(c, Comando::IrPara(_))), 441);
+        // A faixa de 24 pontos avança 48 meios pontos.
+        assert_eq!(conta(|c| *c == Comando::AvancarPontos(24)), 30);
+        assert_eq!(conta(|c| *c == Comando::AvancarPontos(12)), 2);
+        let fim = &comandos[comandos.len() - 5..];
+        let gaveta = |c: &[u8]| Comando::Ignorado(c.to_vec());
+        assert_eq!(
+            fim,
+            [
+                Comando::AvancarLinhas(1),
+                Comando::AvancarLinhas(1),
+                Comando::AvancarECortar(1),
+                gaveta(b"\x1Bp033"),
+                gaveta(b"\x1Bp133"),
+            ]
+        );
+        assert!(!comandos.iter().any(|c| matches!(c, Comando::Texto(_))));
+    }
+
+    #[test]
+    fn na_bematech_da_no_mesmo_receber_tudo_junto_ou_byte_a_byte() {
+        let texto = b"\x1BE\x0Eab\x14\x1B!\x30c\x1Bt8\xC3\xA7\x1DkQ\x02\x08\x00\x01\x03\x00ok\x00\x1D\xF9 1\x1BM\x01d";
+        for amostra in [BEMA_PADRAO, texto] {
+            let mut interpretador = Interpretador::novo(&BEMATECH_MP4200_TH);
+            let mut aos_poucos: Vec<Comando> = Vec::new();
+            // Byte a byte, o texto vem em pedaços.
+            for comando in amostra.iter().flat_map(|b| interpretador.receber(&[*b])) {
+                match (aos_poucos.last_mut(), comando) {
+                    (Some(Comando::Texto(antes)), Comando::Texto(mais)) => antes.extend(mais),
+                    (_, comando) => aos_poucos.push(comando),
+                }
+            }
+            assert_eq!(aos_poucos, na_bematech(amostra));
+        }
+    }
+
+    #[test]
+    fn troca_de_conjunto_de_comandos() {
+        let mut bema = Interpretador::novo(&BEMATECH_MP4200_TH);
+        // No ESC/Bema, o ESC E não tem parâmetro: o 1 é texto.
+        let negrito = b"\x1BE1";
+        assert_eq!(
+            bema.receber(negrito),
+            [Comando::Negrito(true), Comando::Texto(b"1".into())]
+        );
+        // Como o escpos_buffer troca para o ESC/POS e escolhe a fonte C.
+        assert_eq!(
+            bema.receber(b"\x1D\xF951\x1BM\x00"),
+            [conjunto(Protocolo::EscPos, true), Comando::Fonte(Fonte::C)]
+        );
+        assert_eq!(bema.receber(negrito), [Comando::Negrito(true)]);
+        // Gravar o que já está em uso não muda nada na impressora, mas grava.
+        assert_eq!(
+            bema.receber(b"\x1D\xF95\x01"),
+            [conjunto(Protocolo::EscPos, true)]
+        );
+        // Só por um tempo, e de volta.
+        assert_eq!(
+            bema.receber(b"\x1D\xF9 0\x1D\xF9C\x00"),
+            [
+                conjunto(Protocolo::EscBema, false),
+                Comando::Responder(&[0])
+            ]
+        );
+        assert_eq!(
+            bema.receber(b"\x1D\xF9\x1F1\x1D\xF9C\x00"),
+            [conjunto(Protocolo::EscPos, false), Comando::Responder(&[1])]
+        );
+        // Desligada, volta ao gravado.
+        bema.receber(b"\x1D\xF9 0");
+        bema.desligar();
+        assert_eq!(bema.receber(negrito), [Comando::Negrito(true)]);
+        // O que não é 0 nem 1 não troca nada.
+        let invalido = bema.receber(b"\x1D\xF95\x07");
+        assert_eq!(invalido, [Comando::Ignorado(b"\x1D\xF95\x07".into())]);
+        // A i9 não conhece estes comandos.
+        let i9 = ler(b"\x1D\xF951");
+        assert!(!i9.iter().any(|c| matches!(c, Comando::Conjunto { .. })));
+    }
+
+    #[test]
+    fn no_esc_bema_os_dados_dos_comandos_nao_viram_texto() {
+        let comandos: [&[u8]; 14] = [
+            // Gaveta e bip, como o escpos_buffer envia.
+            b"\x1Bvx",
+            b"\x1B\x80\x40",
+            b"\x1B(A\x04\x00\x01\x64\x00\x00",
+            // Imagens de 8 e de 24 pontos.
+            b"\x1BK\x02\x00AB",
+            b"\x1B*!\x01\x00ABC",
+            b"\x1Bf0\x05",
+            b"\x1Bc\x10\x00",
+            b"\x1DkQ\x00\x02\x00\x00\x02\x00AB",
+            b"\x1Dk\x80\x00\x01\x01\x00\x02\x00AB",
+            b"\x1Dk\x84\x01\x00",
+            // Rede, que o simulador não muda.
+            b"\x1D\xF9S\x01\x0A\x00\x00\x01\x03ABC",
+            b"\x1D\xF9W\x00\x00\x00\x02\x01ABC",
+            b"\x1D\xF7\x04\x00\x27ABCD",
+            b"\x1D\xF9D\x01\x02",
+        ];
+        for comando in comandos {
+            let saida = na_bematech(&[comando, b"\x07ok"].concat());
+            let Some(Comando::Texto(texto)) = saida.last() else {
+                panic!("{comando:02X?} virou {saida:02X?}");
+            };
+            assert_eq!(texto, b"ok", "{comando:02X?} virou {saida:02X?}");
+            assert_eq!(saida.len(), 2, "{comando:02X?} virou {saida:02X?}");
+        }
+    }
+
+    #[test]
+    fn le_os_comandos_do_esc_bema() {
+        assert_eq!(
+            na_bematech(b"\x1B!\x88\x1B4\x1BS\x01\x1BT\x0F\x12\x1BW1\x1Bd0"),
+            [
+                Comando::Negrito(true),
+                Comando::Altura(1),
+                Comando::Largura(1),
+                Comando::Sublinhado(1),
+                Comando::Italico(true),
+                Comando::Indice(Indice::Subscrito),
+                Comando::Indice(Indice::Nenhum),
+                Comando::Fonte(Fonte::B),
+                Comando::Fonte(Fonte::A),
+                Comando::Largura(2),
+                Comando::Altura(1),
+            ]
+        );
+        let barras = |tipo, dados: &[u8]| Comando::Barras {
+            tipo,
+            dados: dados.into(),
+        };
+        assert_eq!(
+            na_bematech(b"\x1DkI\x0312a\x1DkI\x04{C12\x1Dk\x16123\x00\x1Dk\x82\x02\x34\x35"),
+            [
+                barras(Tipo::Code128, b"{B12a"),
+                barras(Tipo::Code128, b"{C12"),
+                barras(Tipo::Msi, b"123"),
+                barras(Tipo::Msi, b"45"),
+            ]
+        );
+        let qr = na_bematech(b"\x1DkQ\x03\x0B\x05\x02\x04\x00ab\x00\x00");
+        let esperado = Qr {
+            modulo: 5,
+            correcao: 3,
+            versao: 5,
+            dados: b"ab".into(),
+        };
+        assert_eq!(qr, [Comando::Qr(esperado)]);
+        // ENQ responde; o CR só avança com ESC z.
+        assert_eq!(
+            na_bematech(b"\x05a\rb\x1Bz1\rc"),
+            [
+                Comando::Responder(&[0x29]),
+                Comando::Texto(b"ab".into()),
+                Comando::AvancarLinhas(1),
+                Comando::Texto(b"c".into()),
+            ]
         );
     }
 }

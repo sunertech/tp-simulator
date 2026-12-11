@@ -7,11 +7,14 @@ use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 /// Os módulos pretos de um código, linha a linha.
 pub type Figura = Vec<Vec<bool>>;
 
+#[derive(Debug, PartialEq)]
 pub struct Qr {
     /// Largura de cada módulo, em pontos.
     pub modulo: usize,
     /// De 0 (menos) a 3 (mais).
     pub correcao: u8,
+    /// A menor versão, de 1 a 40, que o código pode ter. Zero escolhe a que couber.
+    pub versao: u8,
     pub dados: Vec<u8>,
 }
 
@@ -20,6 +23,7 @@ impl Default for Qr {
         Qr {
             modulo: 3,
             correcao: 0,
+            versao: 0,
             dados: Vec::new(),
         }
     }
@@ -41,7 +45,11 @@ impl Qr {
             2 => QrCodeEcc::Quartile,
             _ => QrCodeEcc::High,
         };
-        let (menor, maior) = (Version::MIN, Version::MAX);
+        let menor = Version::new(
+            self.versao
+                .clamp(Version::MIN.value(), Version::MAX.value()),
+        );
+        let maior = Version::MAX;
         let qr =
             QrCode::encode_segments_advanced(&partes, correcao, menor, maior, None::<Mask>, false);
         let qr = qr.ok()?;
@@ -58,6 +66,7 @@ pub enum Correcao {
     Proporcao(usize),
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Pdf417 {
     /// Zero escolhe sozinho.
     pub colunas: usize,
@@ -222,6 +231,13 @@ mod tests {
         assert_eq!(qr(b"a\xE7\xE3o", 0).unwrap().len(), 21);
         assert_eq!(qr(&[b'x'; 2_953], 0).unwrap().len(), 177);
         assert_eq!(qr(&[b'x'; 2_954], 0), None);
+        // Com versão mínima, cresce mesmo com poucos dados: a versão 3 tem 29 módulos.
+        let versao_3 = Qr {
+            versao: 3,
+            dados: b"12345".into(),
+            ..Qr::default()
+        };
+        assert_eq!(versao_3.gerar().unwrap().len(), 29);
     }
 
     #[test]

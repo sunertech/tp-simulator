@@ -1,8 +1,8 @@
 # TPSimulator
 
-Simula a impressora térmica Elgin i9 ligada na rede. Ele recebe impressões na porta 9100, como a
-impressora real, e mostra na tela o cupom saindo. Serve para testar um sistema de PDV sem gastar
-papel.
+Simula as impressoras térmicas Elgin i9 e Bematech MP-4200 TH ligadas na rede. Ele recebe
+impressões na porta 9100, como a impressora real, e mostra na tela o cupom saindo. Serve para testar
+um sistema de PDV sem gastar papel.
 
 ## Abrir
 
@@ -31,7 +31,8 @@ máquina virtual, o processador desenha a janela.
 
 A janela mostra só o papel. Com o mouse sobre ela aparecem:
 
-- no topo, o modelo da impressora, a porta e o botão de fechar. Arraste o topo para mover a janela;
+- no topo, o modelo da impressora (clique nele para trocar), a porta e o botão de fechar. Arraste o
+  topo para mover a janela;
 - embaixo, **Avançar** (segure para avançar mais), **Cortar** e **Desligar**.
 
 Desligada, a impressora recusa as conexões, como uma impressora real desligada. Serve para ver como
@@ -61,7 +62,8 @@ No Windows, no PowerShell, na pasta do zip:
     $conexao.Close()
 
 O `codigos.bin` traz códigos de barras e QR Code. Eles podem ser lidos com a câmera do celular,
-direto da tela.
+direto da tela. O `bematech.bin` é um cupom nos comandos ESC/Bema: escolha a Bematech MP-4200 TH no
+menu antes de enviá-lo.
 
 ## Cadastrar como impressora do computador
 
@@ -133,11 +135,18 @@ Os comandos ESC/POS que os sistemas de PDV usam: texto com acentos, negrito, sub
 alinhamento; códigos de barras, QR Code e PDF417; imagens e logos gravados; corte e avanço do papel.
 Às consultas de estado ele responde sempre que está pronto e com papel.
 
+Na Bematech MP-4200 TH, também os comandos ESC/Bema, inclusive o texto em UTF-8. Ela liga no
+ESC/Bema, como sai de fábrica. Se o seu sistema usa a MP-4200 TH no ESC/POS, ele precisa trocar de
+conjunto antes de imprimir, enviando os bytes `1D F9 20 31`. Outro jeito é gravar o ESC/POS, com os
+bytes `1D F9 35 31`: ele vale na hora e continua depois de **Desligar**, até fechar o simulador ou
+trocar de modelo.
+
 Comandos que ele não conhece são ignorados, sem sair como texto. Eles aparecem no terminal quando o
 simulador é aberto por um: `./tpsimulator` no Linux, `TPSimulator.app/Contents/MacOS/tpsimulator`
 no macOS.
 
-As letras têm o tamanho das da i9, mas o desenho é outro: a fonte da Elgin não é pública.
+As letras têm o tamanho das da impressora simulada, mas o desenho é outro: as fontes da Elgin e da
+Bematech não são públicas.
 
 ## Licenças
 

@@ -11,6 +11,12 @@ pub enum Tipo {
     Codabar,
     Code93,
     Code128,
+    /// Um EAN-13 que começa com 978, e talvez um complemento de 5 dígitos. Só no ESC/Bema.
+    Isbn,
+    /// Só no ESC/Bema.
+    Msi,
+    /// Só no ESC/Bema.
+    Plessey,
 }
 
 #[derive(Debug, PartialEq)]
@@ -34,6 +40,9 @@ impl Barras {
             Tipo::Codabar => codabar(dados),
             Tipo::Code93 => code93(dados),
             Tipo::Code128 => code128(dados),
+            Tipo::Isbn => isbn(dados),
+            Tipo::Msi => msi(dados),
+            Tipo::Plessey => plessey(dados),
         }?;
         // Estes só têm barras finas e grossas. Os demais, de 1 a 4 módulos.
         let largas = matches!(tipo, Tipo::Code39 | Tipo::Itf | Tipo::Codabar);
@@ -179,6 +188,122 @@ fn upc_e(dados: &[u8]) -> Codigo {
     barras.extend([1, 1, 1, 1, 1, 1]);
     let legenda = [&[0][..], &curto, &[verificador]].concat();
     Some((barras, legenda_dos_digitos(&legenda)))
+}
+
+/// O número do livro, com hífens, o verificador dele e, depois de um espaço, um complemento de 5
+/// dígitos: `1-56592-292-X 90000`. O verificador do ISBN não vai no código, que tem o do EAN.
+fn isbn(dados: &[u8]) -> Codigo {
+    let texto = str::from_utf8(dados).ok()?;
+    let (numero, complemento) = match texto.split_once(' ') {
+        Some((numero, complemento)) => (numero, Some(complemento)),
+        None => (texto, None),
+    };
+    let numero: Vec<u8> = numero.bytes().filter(|b| *b != b'-').collect();
+    let (digitos, verificador) = numero.split_at_checked(9)?;
+    if !matches!(verificador, [] | [b'0'..=b'9' | b'X']) {
+        return None;
+    }
+    let (mut barras, mut legenda) = ean13(&[b"978", digitos].concat())?;
+    if let Some(complemento) = complemento {
+        let complemento = digitos_do_complemento(complemento.as_bytes())?;
+        // Afastado do EAN.
+        barras.push(9);
+        barras.extend(ean5(&complemento));
+        legenda = format!("{legenda} {}", legenda_dos_digitos(&complemento));
+    }
+    Some((barras, legenda))
+}
+
+fn digitos_do_complemento(dados: &[u8]) -> Option<[u8; 5]> {
+    digitos(dados)?.try_into().ok()
+}
+
+/// O complemento de 5 dígitos do EAN. A paridade de cada um esconde o verificador.
+fn ean5(d: &[u8; 5]) -> Vec<u8> {
+    const PARIDADE: [&str; 10] = [
+        "GGLLL", "GLGLL", "GLLGL", "GLLLG", "LGGLL", "LLGGL", "LLLGG", "LGLGL", "LGLLG", "LLGLG",
+    ];
+    let soma = 3 * (d[0] + d[2] + d[4]) + 9 * (d[1] + d[3]);
+    let paridade: Vec<char> = PARIDADE[usize::from(soma % 10)].chars().collect();
+    let mut barras = vec![1, 1, 2];
+    for (i, digito) in d.iter().enumerate() {
+        if i > 0 {
+            barras.extend([1, 1]);
+        }
+        barras.extend(ean_esquerda(&[*digito], &paridade[i].to_string()));
+    }
+    barras
+}
+
+/// Cada dígito tem 4 bits, do mais alto para o mais baixo. Termina num verificador de módulo 10.
+fn msi(dados: &[u8]) -> Codigo {
+    let mut d = digitos(dados)?;
+    if d.is_empty() {
+        return None;
+    }
+    // O de Luhn: dobra um sim, um não, a partir do último.
+    let soma: u8 = d
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(i, d)| {
+            if i % 2 == 0 {
+                (d * 2) / 10 + (d * 2) % 10
+            } else {
+                *d
+            }
+        })
+        .fold(0, |soma, d| (soma + d) % 10);
+    d.push((10 - soma) % 10);
+    let mut barras = vec![2, 1];
+    for digito in &d {
+        for bit in (0..4).rev() {
+            barras.extend(if digito >> bit & 1 == 1 {
+                [2, 1]
+            } else {
+                [1, 2]
+            });
+        }
+    }
+    barras.extend([1, 2, 1]);
+    Some((barras, legenda_dos_digitos(&d)))
+}
+
+/// Dígitos hexadecimais, cada um com 4 bits do mais baixo para o mais alto, e 8 bits de
+/// verificação. As larguras e a verificação são as da biblioteca Zint.
+fn plessey(dados: &[u8]) -> Codigo {
+    // Maiúsculas e minúsculas não se misturam.
+    if dados.is_empty()
+        || dados.iter().any(u8::is_ascii_lowercase) && dados.iter().any(u8::is_ascii_uppercase)
+    {
+        return None;
+    }
+    let valores: Option<Vec<u8>> = dados
+        .iter()
+        .map(|b| char::from(*b).to_digit(16).map(|v| v as u8))
+        .collect();
+    let mut bits: Vec<u8> = valores?
+        .iter()
+        .flat_map(|v| (0..4).map(move |bit| v >> bit & 1))
+        .collect();
+    let dados_em_bits = bits.len();
+    bits.resize(dados_em_bits + 8, 0);
+    let mut resto = bits.clone();
+    for i in 0..dados_em_bits {
+        if resto[i] == 1 {
+            for (j, g) in [1, 1, 1, 1, 0, 1, 0, 0, 1].into_iter().enumerate() {
+                resto[i + j] ^= g;
+            }
+        }
+    }
+    bits[dados_em_bits..].copy_from_slice(&resto[dados_em_bits..]);
+    let mut barras: Vec<u8> = larguras("31311331").collect();
+    barras.extend(
+        bits.iter()
+            .flat_map(|bit| if *bit == 1 { [3, 1] } else { [1, 3] }),
+    );
+    barras.extend(larguras("331311313"));
+    Some((barras, texto(dados).to_ascii_uppercase()))
 }
 
 /// Junta os símbolos, com um espaço fino entre eles.
@@ -500,8 +625,36 @@ mod tests {
     }
 
     #[test]
+    fn tipos_do_esc_bema() {
+        // O ISBN vira EAN-13 com 978 na frente, e o verificador muda.
+        assert_eq!(legenda(Isbn, b"1-56592-292-X").unwrap(), "9781565922921");
+        assert_eq!(barras(Isbn, b"156592292"), barras(Ean13, b"978156592292"));
+        let com_complemento = barras(Isbn, b"1-56592-292-1 90000").unwrap();
+        let ean = barras(Ean13, b"978156592292").unwrap();
+        // Soma 27: paridade LGLGL. O espaço, o começo, 9 em L, 0 em G, 0 em L, 0 em G e 0 em L.
+        let complemento = [
+            "9", "112", "3112", "11", "1123", "11", "3211", "11", "1123", "11", "3211",
+        ];
+        assert_eq!(com_complemento, ean + &complemento.concat());
+        assert_eq!(
+            legenda(Isbn, b"1-56592-292-1 90000").unwrap(),
+            "9781565922921 90000"
+        );
+        // O exemplo clássico do MSI: 1234567 tem verificador 4.
+        assert_eq!(legenda(Msi, b"1234567").unwrap(), "12345674");
+        let um = barras(Msi, b"1").unwrap();
+        // Começo, 0001, verificador 8 (1000) e fim.
+        assert_eq!(um, ["21", "12121221", "21121212", "121"].concat());
+        // No Plessey, os bits de verificação zeram o resto da divisão.
+        let plessey = barras(Plessey, b"12AB").unwrap();
+        assert!(plessey.starts_with("31311331") && plessey.ends_with("331311313"));
+        assert_eq!(plessey.len(), 8 + (16 + 8) * 2 + 9);
+        assert_eq!(barras(Plessey, b"12ab"), Some(plessey));
+    }
+
+    #[test]
     fn recusa_dados_que_o_tipo_nao_aceita() {
-        let recusados: [(Tipo, &[u8]); 16] = [
+        let recusados: [(Tipo, &[u8]); 21] = [
             (Ean13, b"12345"),
             (Ean13, b"78910003155A"),
             (Ean8, b""),
@@ -518,6 +671,11 @@ mod tests {
             (Code128, b"sem conjunto"),
             (Code128, b"{B"),
             (Code128, b"{C\x64"),
+            (Isbn, b"12345678"),
+            (Isbn, b"123456789-Y"),
+            (Isbn, b"123456789 123"),
+            (Msi, b"12A"),
+            (Plessey, b"aB"),
         ];
         for (tipo, dados) in recusados {
             assert_eq!(barras(tipo, dados), None, "{tipo:?} {dados:?}");
@@ -544,7 +702,7 @@ mod tests {
             (semente >> 16) as u8
         };
         let tipos = [
-            UpcA, UpcE, Ean13, Ean8, Code39, Itf, Codabar, Code93, Code128,
+            UpcA, UpcE, Ean13, Ean8, Code39, Itf, Codabar, Code93, Code128, Isbn, Msi, Plessey,
         ];
         for i in 0..20_000 {
             let tamanho = sorteio() % 14;
