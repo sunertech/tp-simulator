@@ -602,7 +602,8 @@ impl Impressora {
     }
 
     fn identificar(&mut self, n: u8) {
-        let (fabricante, modelo) = self.modelo.nome.split_once(' ').unwrap_or_default();
+        let fabricante = self.modelo.fabricante;
+        let modelo = self.modelo.nome.split_once(' ').unwrap_or_default().1;
         let [id, acessorios, versao] = self.modelo.identidade;
         let texto = match n {
             1 | b'1' => return self.respostas.push(id),
@@ -674,7 +675,7 @@ mod tests {
     use super::*;
     use crate::codigos::Correcao;
     use crate::escpos::Interpretador;
-    use crate::modelo::{BEMATECH_MP4200_TH, ELGIN_I9, MODELOS};
+    use crate::modelo::{BEMATECH_MP4200_TH, ELGIN_I9, EPSON_TM_T20, MODELOS};
     use crate::papel::{Conteudo, LINHAS_POR_TRECHO, MAXIMO_DE_TRECHOS};
 
     const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
@@ -878,9 +879,14 @@ mod tests {
             Impresso::do_papel(&imprimir_na(&BEMATECH_MP4200_TH, bytes))
         }
 
+        fn na_epson(bytes: &[u8]) -> Self {
+            Impresso::do_papel(&imprimir_na(&EPSON_TM_T20, bytes))
+        }
+
         /// Com a largura de impressão do conjunto de comandos em uso.
         fn do_papel(impressora: &Impressora) -> Self {
-            let pontos = cupons(impressora)[0][ATE_GUILHOTINA * LARGURA..].to_vec();
+            let ate_guilhotina = impressora.modelo().ate_guilhotina;
+            let pontos = cupons(impressora)[0][ate_guilhotina * LARGURA..].to_vec();
             let largura = impressora.conjunto.impressao;
             Impresso { pontos, largura }
         }
@@ -931,7 +937,13 @@ mod tests {
 
     #[test]
     fn cupom_de_48_colunas_com_acentos_sai_alinhado() {
-        let cupom = Impresso::de(CUPOM);
+        // A TM-T20 tem as fontes, a largura e a página padrão da i9.
+        for cupom in [Impresso::de(CUPOM), Impresso::na_epson(CUPOM)] {
+            cupom_alinhado(cupom);
+        }
+    }
+
+    fn cupom_alinhado(cupom: Impresso) {
         let esperado = [
             (48, "        Praça da Conceição, 100 - Centro"),
             (108, "────────────────────────────────────────────────"),
@@ -1709,6 +1721,25 @@ mod tests {
                 assert_eq!(pdf417.preto(x * 2, y * 4 + 3), *preto);
             }
         }
+    }
+
+    #[test]
+    fn na_epson_o_papel_anda_em_meios_pontos() {
+        let altura = |bytes: &[u8]| Impresso::na_epson(bytes).altura();
+        assert_eq!(altura(b"\n"), 30);
+        assert_eq!(altura(b"A\x1BJ\x64"), 50);
+        assert_eq!(altura(b"\x1B3\x3CA\n\x1B2A\n"), 30 + 30);
+        // Corta 10,5 mm abaixo da cabeça, depois de avançar mais 20 meios pontos.
+        let impressora = imprimir_na(&EPSON_TM_T20, b"A\n\x1DVB\x14");
+        let cupom = &cupons(&impressora)[0];
+        assert_eq!(cupom.len() / LARGURA, 84 + 30 + 10);
+    }
+
+    #[test]
+    fn consultas_da_epson() {
+        let respostas = |bytes| imprimir_na(&EPSON_TM_T20, bytes).respostas();
+        let esperado = [&b"_EPSON\0_TM-T20\0"[..], &[0x20, 0x02]];
+        assert_eq!(respostas(b"\x1DIB\x1DIC\x1DI\x01\x1DI2"), esperado.concat());
     }
 
     #[test]

@@ -193,6 +193,14 @@ mod tests {
     }
 
     #[test]
+    fn le_todos_os_modelos() {
+        for modelo in MODELOS {
+            let preferencias = Preferencias::de_texto(&format!("modelo={}\n", modelo.chave));
+            assert_eq!(preferencias.modelo, modelo);
+        }
+    }
+
+    #[test]
     fn arquivo_estragado_volta_ao_de_fabrica() {
         for texto in [
             "",

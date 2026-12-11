@@ -4,8 +4,8 @@
 
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
 
-Simula a Elgin i9 e a Bematech MP-4200 TH, esta nos dois conjuntos de comandos dela, ESC/Bema e
-ESC/POS. Imprime o que vem pelo driver e o que um sistema de PDV envia direto (texto, códigos de
+Simula a Elgin i9, a Epson TM-T20 e a Bematech MP-4200 TH, esta nos dois conjuntos de comandos
+dela, ESC/Bema e ESC/POS. Imprime o que vem pelo driver e o que um sistema de PDV envia direto (texto, códigos de
 barras, QR Code, imagens), e tem botões para avançar e cortar o papel e para desligar a impressora.
 O modelo se escolhe no menu do topo. Os detalhes estão no [plano](docs/PLANO.md).
 

@@ -6,7 +6,10 @@ use crate::pagina::{self, Pagina};
 /// Medidas em pontos de impressão. A 203 dpi, 8 pontos são 1 mm.
 #[derive(Debug, PartialEq)]
 pub struct Modelo {
+    /// O fabricante e o modelo, que o `GS I` 67 responde sem o fabricante.
     pub nome: &'static str,
+    /// O que o `GS I` 66 responde.
+    pub fabricante: &'static str,
     /// Identifica o modelo na janela.
     pub chave: &'static str,
     /// Largura do papel.
@@ -49,10 +52,11 @@ pub struct Conjunto {
 }
 
 /// Os modelos do menu, na ordem em que aparecem.
-pub static MODELOS: [&Modelo; 2] = [&ELGIN_I9, &BEMATECH_MP4200_TH];
+pub static MODELOS: [&Modelo; 3] = [&ELGIN_I9, &BEMATECH_MP4200_TH, &EPSON_TM_T20];
 
 pub static ELGIN_I9: Modelo = Modelo {
     nome: "Elgin i9",
+    fabricante: "Elgin",
     chave: "elgin-i9",
     papel: 640,
     // Estimativa (12 mm): o manual não informa. Medir em uma i9.
@@ -88,6 +92,7 @@ pub static ELGIN_I9: Modelo = Modelo {
 /// Os números vêm do manual do programador, revisão 1.0 de 2010.
 pub static BEMATECH_MP4200_TH: Modelo = Modelo {
     nome: "Bematech MP-4200 TH",
+    fabricante: "Bematech",
     chave: "bematech-mp4200-th",
     papel: 640,
     // Estimativa, a mesma da i9: o manual não informa.
@@ -139,6 +144,45 @@ pub static BEMATECH_MP4200_TH: Modelo = Modelo {
             meio_ponto: true,
         },
     ],
+};
+
+/// Os números vêm do manual do usuário. O que falta nele vem do guia técnico da TM-T20IV, da mesma
+/// família.
+pub static EPSON_TM_T20: Modelo = Modelo {
+    nome: "Epson TM-T20",
+    fabricante: "EPSON",
+    chave: "epson-tm-t20",
+    papel: 640,
+    // 10,5 mm, o da TM-T20IV: o manual da TM-T20 não informa.
+    ate_guilhotina: 84,
+    // 3,75 mm.
+    altura_da_linha: 30,
+    // 75 mm/s, metade da máxima do manual, como na i9.
+    velocidade: 600,
+    // Os mesmos números da i9: o manual não traz os da TM-T20.
+    identidade: [0x20, 0x02, 0x01],
+    conjuntos: &[Conjunto {
+        protocolo: Protocolo::EscPos,
+        // 72 mm. O modo de 42 colunas, com 546 pontos, se liga no utilitário da Epson.
+        impressao: 576,
+        fontes: [Fonte::A, Fonte::B],
+        // A TM-T20 tem 43 páginas; estas são as que o simulador conhece, com os números da Epson.
+        paginas: &[
+            (0, Pagina::Tabela(pagina::PC437)),
+            (2, Pagina::Tabela(pagina::PC850)),
+            (3, Pagina::Tabela(pagina::PC860)),
+            (4, Pagina::Tabela(pagina::PC863)),
+            (5, Pagina::Tabela(pagina::PC865)),
+            (16, Pagina::Tabela(pagina::WPC1252)),
+            (17, Pagina::Tabela(pagina::PC866)),
+            (18, Pagina::Tabela(pagina::PC852)),
+            (19, Pagina::Tabela(pagina::PC858)),
+        ],
+        altura_das_barras: 162,
+        legenda_acima: false,
+        // O avanço é em 1/406 de polegada, como nos exemplos da Epson para a TM-T20.
+        meio_ponto: true,
+    }],
 };
 
 impl Modelo {

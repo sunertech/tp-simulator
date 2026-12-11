@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: as cinco etapas estão prontas.
+Situação: as seis etapas estão prontas.
 
 ## A janela
 
@@ -27,11 +27,12 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Rolagem.** O cupom mais novo fica embaixo e a janela o acompanha. Se você rolar para cima para
   ver o histórico, ela para de acompanhar até você voltar ao fim.
 - **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
-- **Velocidade.** O papel sai aos poucos, a 150 mm/s, e a janela o acompanha.
+- **Velocidade.** O papel sai aos poucos, na velocidade do modelo (150 mm/s na i9), e a janela o
+  acompanha.
 - **Cortar.** Separa o cupom atual e começa outro.
 - **Desligar.** Fecha a porta 9100: quem tentar imprimir recebe conexão recusada. O papel impresso
   continua na tela. O botão vira "Ligar".
-- **Menu de modelo.** Elgin i9 ou Bematech MP-4200 TH. Trocar é como desligar uma impressora e
+- **Menu de modelo.** Elgin i9, Bematech MP-4200 TH ou Epson TM-T20. Trocar é como desligar uma impressora e
   ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
 - **Gaveta e bip.** Quando o programa abre a gaveta 1 ou a 2, ou toca o aviso sonoro, a janela avisa
@@ -246,6 +247,33 @@ zcat /opt/bematech/ppds/MP4200_80mm.ppd.gz | grep -v bemafilters.sh > mp4200-ras
 No ESC/POS, a MP-4200 TH segue o padrão da Epson, com as fontes, as páginas e a unidade de meio
 ponto da tabela acima. O `ESC R` escolhe o código de página, e não acentos por país.
 
+## O que a Epson TM-T20 precisa entender
+
+Do [manual do usuário](https://archive.org/download/manualsonline-id-c255c00c-3620-4396-b069-c4b511d7c3f5/c255c00c-3620-4396-b069-c4b511d7c3f5.pdf)
+e da [folha de especificações](https://www.barcodesinc.com/media/pdf/Epson/t20.pdf) da TM-T20. O
+guia técnico dela, no site da Epson, não foi lido: o site recusa downloads automáticos. O que falta
+nos dois vem do [guia técnico da TM-T20IV](https://files.support.epson.com/pdf/pos/bulk/tm-t20iv_trg_en_rev_d.pdf),
+da mesma família.
+
+Ela segue o ESC/POS da Epson, que a i9 imita, então entende os mesmos comandos. Muda isto:
+
+| Item | Valor |
+|---|---|
+| Largura de impressão | 72 mm = 576 pontos, em papel de 80 mm, como na i9 |
+| Fontes | A 12×24 (48 colunas) e B 9×17 (64), como na i9 |
+| Códigos de página (`ESC t`) | 0 PC437 (padrão), 2 PC850, 3 PC860, 4 PC863, 5 PC865, 16 WPC1252, 17 PC866, 18 PC852, 19 PC858 |
+| Unidade de `ESC J`, `ESC 3` e `GS V 66` | meio ponto (1/406 de polegada) |
+| Altura da linha | 3,75 mm |
+| Velocidade máxima | 150 mm/s |
+| Cabeça até a guilhotina | 10,5 mm (o da TM-T20IV) |
+| `GS I 66` e `GS I 67` | `EPSON` e `TM-T20` |
+
+O meio ponto vem dos exemplos da Epson para a TM-T20 e do guia da TM-T20IV, que contam o avanço em
+1/406 de polegada.
+
+A TM-T20 não tem bip. Ele é um acessório, ligado no lugar da gaveta. O simulador bipa com o
+`ESC ( A`, como se ela o tivesse, e ignora o `BEL`, como na i9.
+
 ## Etapas
 
 Cada uma termina com algo que dá para usar.
@@ -264,6 +292,8 @@ Cada uma termina com algo que dá para usar.
    dela: o ESC/Bema e a troca entre ele e o ESC/POS.
    *Pronto quando:* a amostra do driver gera exatamente os pontos que ele enviou, e um cupom em
    ESC/Bema com acentos em UTF-8 sai alinhado.
+6. **Epson TM-T20 (pronta).** Novo conjunto de dados em `modelo.rs`, no ESC/POS.
+   *Pronto quando:* o cupom de 48 colunas sai igual ao da i9, e o papel anda em meios pontos.
 
 ## Pontos em aberto
 
@@ -273,13 +303,13 @@ Cada uma termina com algo que dá para usar.
 - **Distância entre a cabeça e a guilhotina.** Não consta no manual. Importa para o comando que
   corta sem avançar antes (`GS V 0`), que na impressora real corta por cima das últimas linhas.
   O simulador usa 12 mm, uma estimativa. Precisa ser medida em uma i9. O manual da MP-4200 TH
-  também não informa, e ela usa os mesmos 12 mm.
+  também não informa, e ela usa os mesmos 12 mm. Na TM-T20, são os 10,5 mm do guia da TM-T20IV.
 - **Velocidade.** O manual só diz a máxima: 300 mm/s. O simulador usa a metade, uma estimativa. Na
-  MP-4200 TH, a máxima é 250 mm/s, e o simulador usa 125 mm/s.
+  MP-4200 TH, a máxima é 250 mm/s, e o simulador usa 125 mm/s. Na TM-T20, 150 mm/s e 75 mm/s.
 - **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
   nas impressoras ESC/POS. Na MP-4200 TH anda 1/6 de polegada, a linha padrão do manual.
-- **Fonte dos caracteres.** As originais da Elgin e da Bematech não são públicas, então o desenho das
-  letras difere do real. A terceira fonte da i9 (9×24) sai como a 9×17, e a condensada do ESC/Bema,
+- **Fonte dos caracteres.** As originais da Elgin, da Bematech e da Epson não são públicas, então o
+  desenho das letras difere do real. A terceira fonte da i9 (9×24) sai como a 9×17, e a condensada do ESC/Bema,
   cuja altura o manual não informa, também.
 - **Códigos de página.** Os números do `ESC t` são os da Epson: o manual da i9 lista as páginas na
   mesma ordem, mas sem números, e não diz qual é a padrão. Convém conferir em uma i9. Faltam a
@@ -313,6 +343,13 @@ Cada uma termina com algo que dá para usar.
   hexadecimal (`ESC x`), a impressão de cabeça para baixo (`ESC }`), o micro QR e o avanço de página
   (`FF`). O `DEL` deveria apagar a letra anterior; no simulador, só é descartado. A largura de
   impressão do ESC/Bema é sempre a de 76 mm.
+- **Números da TM-T20 a conferir.** O `GS I` 1, 2 e 3 responde os números da i9. O meio ponto, a
+  distância até a guilhotina e o `EPSON` do `GS I` 66 não vêm do manual da TM-T20. O guia técnico
+  dela, no site da Epson, deve trazer todos.
+- **O que falta na TM-T20:** o modo de 42 colunas, com 546 pontos e a fonte A de 13 pontos de
+  largura, que se liga no utilitário da Epson; 34 das 43 páginas de código; e o buffer de 4 KB. O
+  simulador guarda 128 KB em todos os modelos, então quem envia muito espera menos que na impressora
+  real.
 - **BEL na MP-4200 TH.** O manual não traz o `BEL` no ESC/Bema, mas há programas que o enviam para
   tocar o bip. O simulador toca 0,2 segundo.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em

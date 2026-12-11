@@ -493,6 +493,11 @@ mod tests {
         assert_eq!(pontos(&rt), antes);
 
         clicar(&mut rt, "modelo");
+        clicar(&mut rt, "epson-tm-t20");
+        assert_eq!(rt.state.impressora.modelo().nome, "Epson TM-T20");
+        assert_eq!(pontos(&rt), antes);
+
+        clicar(&mut rt, "modelo");
         clicar(&mut rt, "elgin-i9");
         assert_eq!(rt.state.impressora.modelo().nome, "Elgin i9");
     }

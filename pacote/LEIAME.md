@@ -1,8 +1,8 @@
 # TPSimulator
 
-Simula as impressoras térmicas Elgin i9 e Bematech MP-4200 TH ligadas na rede. Ele recebe
-impressões na porta 9100, como a impressora real, e mostra na tela o cupom saindo. Serve para testar
-um sistema de PDV sem gastar papel.
+Simula as impressoras térmicas Elgin i9, Epson TM-T20 e Bematech MP-4200 TH ligadas na rede. Ele
+recebe impressões na porta 9100, como a impressora real, e mostra na tela o cupom saindo. Serve para
+testar um sistema de PDV sem gastar papel.
 
 ## Abrir
 
@@ -154,8 +154,8 @@ Comandos que ele não conhece são ignorados, sem sair como texto. Eles aparecem
 simulador é aberto por um: `./tpsimulator` no Linux, `TPSimulator.app/Contents/MacOS/tpsimulator`
 no macOS.
 
-As letras têm o tamanho das da impressora simulada, mas o desenho é outro: as fontes da Elgin e da
-Bematech não são públicas.
+As letras têm o tamanho das da impressora simulada, mas o desenho é outro: as fontes da Elgin, da
+Epson e da Bematech não são públicas.
 
 ## Licenças
 
