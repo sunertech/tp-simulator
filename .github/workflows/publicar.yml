@@ -1,0 +1,100 @@
+name: Publicar
+
+# Ao receber uma etiqueta vX.Y.Z, testa, compila para Linux, Windows e macOS e publica um zip de
+# cada em uma versão (release) do GitHub. Rodado à mão (Actions → Publicar → Run workflow), só
+# gera os zips, que ficam nos artefatos da execução.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  versao:
+    name: Conferir a versão
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: A etiqueta precisa ser a versão do Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$versao" ]; then
+            echo "::error::A etiqueta é $GITHUB_REF_NAME, mas o Cargo.toml diz $versao."
+            exit 1
+          fi
+
+  testes:
+    uses: ./.github/workflows/ci.yml
+
+  compilar:
+    name: Compilar (${{ matrix.plataforma }})
+    needs: [versao, testes]
+    strategy:
+      matrix:
+        include:
+          # Compilado no 22.04, que tem uma glibc mais antiga, o binário abre também no
+          # Ubuntu 22.04 e no Debian 12.
+          - plataforma: linux-x86_64
+            so: ubuntu-22.04
+          # A biblioteca C vai dentro do .exe: sem isso ele não abre num Windows sem o Visual C++
+          # Redistributable.
+          - plataforma: windows-x86_64
+            so: windows-latest
+            rustflags: -C target-feature=+crt-static
+          # Um só binário para Macs Intel e Apple Silicon.
+          - plataforma: macos-universal
+            so: macos-latest
+    runs-on: ${{ matrix.so }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.plataforma }}
+      - name: Compilar
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo build --release --locked --target aarch64-apple-darwin
+            cargo build --release --locked --target x86_64-apple-darwin
+          else
+            cargo build --release --locked
+          fi
+      - name: Empacotar
+        shell: bash
+        run: bash pacote/empacotar.sh ${{ matrix.plataforma }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.plataforma }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publicar:
+    name: Publicar a versão
+    needs: compilar
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Criar a versão com os zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*.zip
+          --repo "$GITHUB_REPOSITORY" --title "TPSimulator $GITHUB_REF_NAME" --generate-notes

@@ -1,12 +1,19 @@
 # TPSimulator
 
+[![CI](https://github.com/sunertech/tp-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/sunertech/tp-simulator/actions/workflows/ci.yml)
+
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
 
 Hoje simula a Elgin i9: imprime o que vem pelo driver e o que um sistema de PDV envia direto (texto,
 códigos de barras, QR Code, imagens), e tem botões para avançar e cortar o papel e para desligar a
 impressora. A Bematech MP-4200 TH ainda virá: veja o [plano](docs/PLANO.md).
 
-## Rodar
+## Baixar
+
+Na [última versão](https://github.com/sunertech/tp-simulator/releases/latest) há um zip para Linux,
+Windows e macOS. O LEIAME dentro dele explica como abrir o simulador e cadastrá-lo como impressora.
+
+## Rodar o código
 
 Precisa do [Rust](https://rustup.rs). A versão certa é baixada sozinha na primeira vez.
 
@@ -48,3 +55,21 @@ lp -d Simulador arquivo.txt
 ```sh
 cargo test
 ```
+
+O [CI](.github/workflows/ci.yml) roda os testes no Linux, no Windows e no macOS a cada envio ao
+`main`.
+
+## Publicar uma versão
+
+1. Mude a versão em `Cargo.toml`, rode `cargo build` para o `Cargo.lock` acompanhar, e faça o commit.
+2. Envie uma etiqueta com a mesma versão:
+
+   ```sh
+   git tag v0.2.0
+   git push origin main v0.2.0
+   ```
+
+O workflow [Publicar](.github/workflows/publicar.yml) testa, compila nos três sistemas e cria a
+versão no GitHub com os zips. Para só gerar os zips, sem publicar, rode-o à mão em **Actions >
+Publicar > Run workflow**: eles ficam nos artefatos da execução. O conteúdo dos zips está em
+[`pacote/`](pacote/).

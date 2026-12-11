@@ -1,6 +1,8 @@
 //! TPSimulator: simulador de impressora térmica de rede. O plano está em `docs/PLANO.md`.
 
 #![forbid(unsafe_code)]
+// No Windows, sem uma janela de console junto. Os testes continuam escrevendo no terminal.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod barras;
 mod codigos;
@@ -150,10 +152,16 @@ fn main() {
 }
 
 fn explicar(endereco: &str, erro: &io::Error) -> String {
+    // O macOS só tem o 127.0.0.1: lá, a saída é outra porta.
+    let outro = if cfg!(target_os = "macos") {
+        "127.0.0.1:9101"
+    } else {
+        "127.0.0.2:9100"
+    };
     match erro.kind() {
         io::ErrorKind::AddrInUse => format!(
             "{endereco} já está em uso. Feche o outro programa ou abra o simulador com \
-             --listen 127.0.0.2:9100"
+             --listen {outro}"
         ),
         _ => format!("Não foi possível abrir {endereco}: {erro}"),
     }

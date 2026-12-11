@@ -19,6 +19,9 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "169089fff10a
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "169089fff10acf01adbd549e2d3610691503d418" }
 
+[profile.release]
+strip = true
+
 [profile.dev]
 debug = "line-tables-only"
 

@@ -1,0 +1,46 @@
+name: CI
+
+# Confere cada envio ao main e cada pull request. O workflow Publicar também o usa antes de
+# compilar uma versão.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    name: Linux (formatação, clippy e testes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Instala a versão do rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  outros:
+    name: Testes no ${{ matrix.nome }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: Windows, so: windows-latest }
+          - { nome: macOS, so: macos-latest }
+    runs-on: ${{ matrix.so }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.so }}
+      - run: cargo test --locked
