@@ -32,6 +32,8 @@ jobs:
 
   testes:
     uses: ./.github/workflows/ci.yml
+    with:
+      macos: true
 
   compilar:
     name: Compilar (${{ matrix.plataforma }})

@@ -1,12 +1,23 @@
 name: CI
 
-# Confere cada envio ao main e cada pull request. O workflow Publicar também o usa antes de
-# compilar uma versão.
+# Confere cada envio ao main e cada pull request no Linux e no Windows. O macOS só roda quando o
+# workflow Publicar chama este, antes de compilar uma versão, ou à mão (Actions > CI > Run
+# workflow): as máquinas Mac do GitHub são poucas, e um commit esperaria muito por uma.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Testar também no macOS
+        type: boolean
+        default: true
   workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,19 +39,21 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
-  outros:
-    name: Testes no ${{ matrix.nome }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { nome: Windows, so: windows-latest }
-          - { nome: macOS, so: macos-latest }
-    runs-on: ${{ matrix.so }}
+  windows:
+    name: Testes no Windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.so }}
+      - run: cargo test --locked
+
+  macos:
+    name: Testes no macOS
+    if: inputs.macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked

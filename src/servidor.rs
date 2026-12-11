@@ -5,10 +5,14 @@ use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream}
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Um programa que trava com a conexão aberta não pode prender a impressora para sempre.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(60);
+
+/// De quanto em quanto tempo a espera por dados confere se a impressora foi desligada. No Windows,
+/// fechar a conexão não acorda quem espera por ela.
+const CONFERIR_A_CADA: Duration = Duration::from_millis(100);
 
 /// Quem consulta a impressora e não lê a resposta não pode travá-la.
 const ESPERA_PARA_RESPONDER: Duration = Duration::from_millis(200);
@@ -55,6 +59,7 @@ impl Servidor {
         let thread = thread::Builder::new()
             .name("servidor".into())
             .spawn(move || {
+                let desligada = || trancar(&da_thread).encerrado;
                 for conexao in porta.incoming() {
                     {
                         let mut situacao = trancar(&da_thread);
@@ -63,7 +68,9 @@ impl Servidor {
                         }
                         situacao.conexao = conexao.as_ref().ok().and_then(|c| c.try_clone().ok());
                     }
-                    if let Err(erro) = conexao.and_then(|c| atender(c, &entregar)) {
+                    let atendida =
+                        conexao.and_then(|c| atender(c, &entregar, &desligada, ESPERA_MAXIMA));
+                    if let Err(erro) = atendida {
                         eprintln!("conexão interrompida: {erro}");
                     }
                     trancar(&da_thread).conexao = None;
@@ -127,13 +134,43 @@ fn trancar(situacao: &Mutex<Situacao>) -> MutexGuard<'_, Situacao> {
     situacao.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn atender(mut conexao: TcpStream, entregar: &impl Fn(Evento) -> bool) -> io::Result<()> {
-    conexao.set_read_timeout(Some(ESPERA_MAXIMA))?;
+/// Recebe uma conexão até ela acabar, a impressora ser desligada ou nada chegar por `espera_maxima`.
+fn atender(
+    mut conexao: TcpStream,
+    entregar: &impl Fn(Evento) -> bool,
+    desligada: &impl Fn() -> bool,
+    espera_maxima: Duration,
+) -> io::Result<()> {
+    conexao.set_read_timeout(Some(CONFERIR_A_CADA))?;
     conexao.set_write_timeout(Some(ESPERA_PARA_RESPONDER))?;
     let mut bytes = vec![0; PACOTE];
     let mut ultimos = [0; 2];
+    let mut ultimo_dado = Instant::now();
     loop {
-        let n = conexao.read(&mut bytes)?;
+        let n = match conexao.read(&mut bytes) {
+            Ok(n) => n,
+            // O Linux e o macOS dizem WouldBlock; o Windows, TimedOut.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if desligada() {
+                    return Ok(());
+                }
+                if ultimo_dado.elapsed() >= espera_maxima {
+                    let segundos = espera_maxima.as_secs();
+                    return Err(io::Error::new(
+                        e.kind(),
+                        format!("nada chegou em {segundos} s"),
+                    ));
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        ultimo_dado = Instant::now();
         let estados: Vec<u8> = bytes[..n]
             .iter()
             .filter_map(|b| estado(&mut ultimos, *b))
@@ -164,7 +201,7 @@ fn estado(ultimos: &mut [u8; 2], byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const ESPERA: Duration = Duration::from_secs(5);
 
@@ -233,29 +270,83 @@ mod tests {
         imprimindo.write_all(b"meio cupom").unwrap();
         assert!(matches!(esperar(&servidor), Evento::Dados(_)));
 
+        let inicio = Instant::now();
         drop(servidor);
+        assert!(inicio.elapsed() < ESPERA, "levou {:?}", inicio.elapsed());
         imprimindo.set_read_timeout(Some(ESPERA)).unwrap();
         assert!(matches!(imprimindo.read(&mut [0]), Ok(0)));
     }
 
+    /// Uma conexão aceita: o lado do programa e o da impressora.
+    fn conectar() -> (TcpStream, TcpStream) {
+        let porta = TcpListener::bind("127.0.0.1:0").unwrap();
+        let programa = TcpStream::connect(porta.local_addr().unwrap()).unwrap();
+        (programa, porta.accept().unwrap().0)
+    }
+
+    #[test]
+    fn desligar_encerra_uma_conexao_parada_mesmo_sem_fecha_la() {
+        // No Windows, fechar a conexão não acorda quem espera por ela.
+        let (_programa, impressora) = conectar();
+        let desligada = AtomicBool::new(false);
+        let inicio = Instant::now();
+        thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                desligada.store(true, Ordering::Relaxed);
+            });
+            let atendida = atender(
+                impressora,
+                &|_| true,
+                &|| desligada.load(Ordering::Relaxed),
+                ESPERA_MAXIMA,
+            );
+            assert!(atendida.is_ok());
+        });
+        assert!(
+            inicio.elapsed() < Duration::from_secs(2),
+            "levou {:?}",
+            inicio.elapsed()
+        );
+    }
+
+    #[test]
+    fn encerra_a_conexao_parada_ha_muito_tempo() {
+        let (_programa, impressora) = conectar();
+        let inicio = Instant::now();
+        let erro = atender(impressora, &|_| true, &|| false, Duration::from_millis(300));
+        assert!(erro.unwrap_err().to_string().contains("nada chegou"));
+        let passou = inicio.elapsed();
+        assert!(passou >= Duration::from_millis(300) && passou < Duration::from_secs(2));
+    }
+
     #[test]
     fn quem_envia_rapido_demais_espera() {
-        let servidor = Servidor::abrir("127.0.0.1:0", || {}).unwrap();
+        let entregues = Arc::new(AtomicUsize::new(0));
+        let contar = entregues.clone();
+        let servidor = Servidor::abrir("127.0.0.1:0", move || {
+            contar.fetch_add(1, Ordering::Relaxed);
+        })
+        .unwrap();
         let mut rapido = TcpStream::connect(servidor.endereco()).unwrap();
-        rapido
-            .set_write_timeout(Some(Duration::from_millis(300)))
-            .unwrap();
-        // Muito mais do que cabe nas memórias do sistema.
-        let erro = rapido.write_all(&vec![0; 64 << 20]).unwrap_err();
-        assert!(matches!(
-            erro.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-        ));
+        rapido.set_write_timeout(Some(ESPERA)).unwrap();
+        // Muito mais do que a impressora guarda. O que sobra fica com o sistema, e quem envia espera
+        // quando ele também enche. No Windows, ele guarda tudo isto.
+        let envio = thread::spawn(move || rapido.write_all(&vec![0; 64 << 20]));
+
+        // Com ninguém imprimindo, ela recebe o que cabe e para de ler.
+        let inicio = Instant::now();
+        while entregues.load(Ordering::Relaxed) < PACOTES && inicio.elapsed() < ESPERA {
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(entregues.load(Ordering::Relaxed), PACOTES);
 
         // Mesmo assim, dá para desligar.
         let inicio = Instant::now();
         drop(servidor);
         assert!(inicio.elapsed() < ESPERA);
+        envio.join().unwrap().ok();
     }
 
     #[test]
