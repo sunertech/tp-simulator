@@ -154,8 +154,9 @@ modelo e numa porta, um não abre em cima do outro.
 Os comandos ESC/POS que os sistemas de PDV usam: texto com acentos, negrito, sublinhado, tamanhos e
 alinhamento; códigos de barras, QR Code e PDF417; imagens e logos gravados; corte e avanço do papel.
 Às consultas de estado ele responde sempre que está pronto e com papel. Quando o sistema abre a
-gaveta de dinheiro ou toca o aviso sonoro, a janela avisa: qual gaveta abriu, a 1 ou a 2, ou que
-a impressora bipou. O bip também sai no alto-falante do computador.
+gaveta de dinheiro, ela aparece aberta embaixo da janela, a 1 ou a 2, até você clicar em
+**Fechar**. Quando ele toca o aviso sonoro, a janela avisa que a impressora bipou, e o bip também
+sai no alto-falante do computador.
 
 Na Bematech MP-4200 TH, também os comandos ESC/Bema, inclusive o texto em UTF-8. Ela liga no
 ESC/Bema, como sai de fábrica. Se o seu sistema usa a MP-4200 TH no ESC/POS, ele precisa trocar de

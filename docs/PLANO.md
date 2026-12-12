@@ -38,10 +38,14 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
   se perde e o papel impresso continua na tela. Se o papel da outra tem outra largura, ela começa um
   rolo novo, separado do anterior.
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
-- **Gaveta e bip.** Quando o programa abre a gaveta 1 ou a 2, ou toca o aviso sonoro, a janela avisa
-  por 4 segundos, também sem o mouse. É a única forma de ver que o comando chegou. O bip também
-  toca no alto-falante, com as vezes e os tempos pedidos, até 10 segundos. Não há botão para
-  silenciar: o bip é curto, e o volume do sistema já controla o TPSimulator.
+- **Gaveta.** Quando o programa abre a gaveta 1 ou a 2, ela aparece aberta embaixo da janela, com
+  as notas e as moedas, também sem o mouse, e o papel sobe para ela caber. Fica aberta até alguém
+  clicar em Fechar, como uma gaveta de verdade, e os botões da impressora ficam acima dela. As duas
+  abertas ficam lado a lado.
+- **Bip.** Quando o programa toca o aviso sonoro, a janela avisa por 4 segundos, também sem o mouse.
+  É a única forma de ver que o comando chegou. O bip também toca no alto-falante, com as vezes e os
+  tempos pedidos, até 10 segundos. Não há botão para silenciar: o bip é curto, e o volume do sistema
+  já controla o TPSimulator.
 - **Ao abrir de novo**, a janela volta ao lugar e ao tamanho em que estava, maximizada ou não, com o
   mesmo modelo. Fica gravado em `preferencias.txt`, na pasta de configurações do sistema
   (`~/.config/tpsimulator` no Linux, `%APPDATA%\TPSimulator` no Windows e

@@ -1,8 +1,11 @@
-//! O que aparece quando o mouse está sobre a janela: a barra do topo e os botões.
+//! O que aparece quando o mouse está sobre a janela: a barra do topo e os botões. E o que aparece
+//! sem ele: as gavetas abertas e os avisos.
 
 use std::time::Duration;
 
-use rune::{Color, El, Icon, Phase, ResizeEdge, Transition, Tx, col, el, icon, row, spacer, text};
+use rune::{
+    Color, Edge, El, Icon, Phase, ResizeEdge, Transition, Tx, col, el, icon, row, spacer, text,
+};
 
 use crate::State;
 use crate::escpos::Comando;
@@ -16,6 +19,12 @@ const AMARELO: &str = "#FFD84D";
 const VERDE: &str = "#3DDC7A";
 
 const ALTURA_DA_BARRA: f32 = 56.0;
+/// O que uma gaveta aberta ocupa embaixo da janela, com a margem.
+const ALTURA_DA_GAVETA: f32 = 176.0;
+/// As notas na gaveta, da menor à maior.
+const NOTAS: [&str; 5] = ["#8AA9C9", "#B494C8", "#E08A6E", "#E8C468", "#8CC49A"];
+/// O dourado e o prateado das moedas.
+const MOEDAS: [&str; 2] = ["#D9B45A", "#C3C7CE"];
 
 /// Segurando o botão Avançar: quanto espera para começar a repetir, e entre uma linha e outra.
 const ESPERA_PARA_REPETIR: Duration = Duration::from_millis(400);
@@ -146,10 +155,15 @@ pub fn botoes(s: &State) -> El {
         .child(avancar)
         .child(cortar)
         .child(energia);
+    // Com uma gaveta aberta, acima dela, para não cobrir o Fechar.
+    let embaixo = match s.gavetas.contains(&true) {
+        true => ALTURA_DA_GAVETA + 8.0,
+        false => 20.0,
+    };
     so_com_o_mouse(
         s,
         row()
-            .pin(Some(0.0), None, Some(0.0), Some(20.0))
+            .pin(Some(0.0), None, Some(0.0), Some(embaixo))
             .justify_center()
             .child(painel),
     )
@@ -194,25 +208,111 @@ pub fn menu(s: &State) -> El {
         .child(lista)
 }
 
-/// Que gaveta abriu e se a impressora bipou. Aparecem por um tempo, mesmo sem o mouse, abaixo da
-/// barra.
+/// Que a impressora bipou. Aparece por um tempo, mesmo sem o mouse, abaixo da barra.
 pub fn avisos(s: &State) -> El {
-    let gaveta = match s.gavetas.map(|ate| ate.is_some()) {
-        [true, true] => Some("Gavetas 1 e 2 abriram"),
-        [true, false] => Some("Gaveta 1 abriu"),
-        [false, true] => Some("Gaveta 2 abriu"),
-        [false, false] => None,
-    };
-    let bip = s.bip.map(|_| "Aviso sonoro");
-    let avisos = [("gaveta", &GAVETA, gaveta), ("bip", &BIP, bip)]
-        .into_iter()
-        .filter_map(|(chave, icone, texto)| Some(etiqueta(chave, icone, texto?)));
+    let bip = s.bip.map(|_| etiqueta("bip", &BIP, "Aviso sonoro"));
     col()
         .key("avisos")
         .pin(Some(0.0), Some(ALTURA_DA_BARRA + 12.0), Some(0.0), None)
         .gap(8.0)
         .items_center()
-        .children(avisos)
+        .children(bip)
+}
+
+/// As gavetas abertas, embaixo do papel, vistas de cima: as notas atrás, as moedas na frente e o
+/// Fechar no puxador. Aparecem mesmo sem o mouse e ficam até alguém fechar.
+pub fn gavetas(s: &State) -> Option<El> {
+    let abertas: Vec<El> = (0..2)
+        .filter(|&i| s.gavetas[i])
+        .map(|i| gaveta(i as u8 + 1))
+        .collect();
+    if abertas.is_empty() {
+        return None;
+    }
+    let gavetas = row()
+        .key("gavetas")
+        .w_full()
+        .h(ALTURA_DA_GAVETA)
+        .px(16.0)
+        .pt(8.0)
+        .pb(12.0)
+        .gap(12.0)
+        .children(abertas);
+    Some(gavetas)
+}
+
+fn gaveta(n: u8) -> El {
+    let divisoria = |e: El| e.grow(1.0).radius(4.0).fill(cor("#1C1D21"));
+    let nota = |tinta: &str| {
+        // A beirada das de baixo aparece atrás da de cima.
+        let beirada = |alfa| {
+            el().w_full()
+                .h(3.0)
+                .radius(1.0)
+                .fill(cor(tinta).alpha(alfa))
+        };
+        divisoria(col())
+            .h(52.0)
+            .px(5.0)
+            .pt(5.0)
+            .gap(2.0)
+            .child(beirada(0.45))
+            .child(beirada(0.7))
+            .child(el().w_full().h(32.0).radius(2.0).fill(cor(tinta)))
+    };
+    let moedas = |i: usize| {
+        let moeda = |tinta| el().size(14.0, 14.0).radius(7.0).fill(cor(tinta));
+        divisoria(row())
+            .h(30.0)
+            .gap(3.0)
+            .justify_center()
+            .items_center()
+            .child(moeda(MOEDAS[i % 2]))
+            .child(moeda(MOEDAS[(i + 1) % 2]))
+    };
+    let bandeja = col()
+        .padding(8.0)
+        .gap(6.0)
+        .corners([10.0, 10.0, 0.0, 0.0])
+        .fill(cor("#3A3D43"))
+        .child(row().gap(6.0).children(NOTAS.map(nota)))
+        .child(row().gap(6.0).children((0..5).map(moedas)));
+    let fechar = botao_fechar(n);
+    let frente = row()
+        .h(52.0)
+        .pl(14.0)
+        .pr(8.0)
+        .gap(10.0)
+        .items_center()
+        .corners([0.0, 0.0, 10.0, 10.0])
+        .fill(cor(FUNDO))
+        .child(icon(&GAVETA, 18.0).color(cor(AMARELO)))
+        .child(text(format!("Gaveta {n}")).color(cor(BRANCO)))
+        .child(spacer())
+        .child(fechar);
+    col()
+        .key(format!("gaveta-{n}"))
+        .role("status")
+        .label(format!("Gaveta {n} aberta"))
+        .grow(1.0)
+        // Sai de baixo, como do balcão, e volta para lá ao fechar.
+        .transition(Transition::move_edge(Edge::Bottom).fade_last(0.01))
+        .child(bandeja)
+        .child(frente)
+}
+
+fn botao_fechar(n: u8) -> El {
+    let chave: &'static str = match n {
+        1 => "fechar-gaveta-1",
+        _ => "fechar-gaveta-2",
+    };
+    botao(chave)
+        .h(36.0)
+        .label(format!("Fechar a gaveta {n}"))
+        .fill(cor(AMARELO))
+        .hover_fill(cor("#FFE57F"))
+        .child(text("Fechar").color(cor("#231C00")))
+        .on_press(move |s: &mut State| s.gavetas[usize::from(n - 1)] = false)
 }
 
 fn etiqueta(chave: &'static str, icone: &'static Icon, texto: &str) -> El {
@@ -563,23 +663,49 @@ mod tests {
     }
 
     #[test]
-    fn avisa_que_a_gaveta_abriu_e_depois_some() {
+    fn a_gaveta_fica_aberta_ate_fechar() {
         let mut rt = abrir();
-        assert!(elemento(&rt, "gaveta").is_none());
+        assert!(elemento(&rt, "gavetas").is_none());
         rt.state.impressora.receber(Comando::AbrirGaveta(2));
         esperar(&mut rt, 1.0);
-        let texto = |rt: &Janela| elemento(rt, "gaveta-texto").and_then(|e| e.text);
         // Sem o mouse sobre a janela.
-        assert_eq!(opacidade(&rt, "gaveta"), 1.0);
-        assert_eq!(texto(&rt).as_deref(), Some("Gaveta 2 abriu"));
+        assert_eq!(opacidade(&rt, "gaveta-2"), 1.0);
+        assert!(elemento(&rt, "gaveta-1").is_none());
+        rt.state.impressora.receber(Comando::AbrirGaveta(1));
+        esperar(&mut rt, 6.0);
+        assert!(elemento(&rt, "gaveta-1").is_some() && elemento(&rt, "gaveta-2").is_some());
+        // O papel sobe para a gaveta caber.
+        let [_, topo, _, _] = elemento(&rt, "gavetas").unwrap().rect;
+        let [_, y, _, altura] = elemento(&rt, ROLAGEM).unwrap().rect;
+        assert!(
+            y + altura <= topo + 0.5,
+            "o papel termina em {}",
+            y + altura
+        );
+
+        clicar(&mut rt, "fechar-gaveta-2");
+        esperar(&mut rt, 1.0);
+        assert_eq!(rt.state.gavetas, [true, false]);
+        assert!(elemento(&rt, "gaveta-2").is_none());
+        clicar(&mut rt, "fechar-gaveta-1");
+        esperar(&mut rt, 1.0);
+        assert!(elemento(&rt, "gavetas").is_none());
+    }
+
+    #[test]
+    fn com_a_gaveta_aberta_os_botoes_ficam_acima_dela() {
+        let mut rt = abrir();
         rt.state.impressora.receber(Comando::AbrirGaveta(1));
         esperar(&mut rt, 1.0);
-        assert_eq!(texto(&rt).as_deref(), Some("Gavetas 1 e 2 abriram"));
-        // A 2 abriu antes e sai antes.
-        esperar(&mut rt, 2.5);
-        assert_eq!(texto(&rt).as_deref(), Some("Gaveta 1 abriu"));
-        esperar(&mut rt, 2.0);
-        assert!(elemento(&rt, "gaveta").is_none());
+        rt.pointer_move(240.0, 300.0);
+        esperar(&mut rt, 1.0);
+        let [_, y, _, altura] = elemento(&rt, "botoes").unwrap().rect;
+        let [_, topo, _, _] = elemento(&rt, "gavetas").unwrap().rect;
+        assert!(y + altura <= topo, "os botões terminam em {}", y + altura);
+        // O Avançar continua andando o papel.
+        let antes = pontos(&rt);
+        clicar(&mut rt, "avancar");
+        assert_eq!(pontos(&rt), antes + 30);
     }
 
     #[test]
@@ -592,12 +718,14 @@ mod tests {
         rt.state.impressora.receber(Comando::AbrirGaveta(1));
         esperar(&mut rt, 1.0);
         assert_eq!(tocados.try_iter().collect::<Vec<_>>(), [bip]);
-        let texto = |chave| elemento(&rt, chave).and_then(|e| e.text);
-        assert_eq!(texto("bip-texto").as_deref(), Some("Aviso sonoro"));
-        assert_eq!(texto("gaveta-texto").as_deref(), Some("Gaveta 1 abriu"));
+        let texto = elemento(&rt, "bip-texto").and_then(|e| e.text);
+        assert_eq!(texto.as_deref(), Some("Aviso sonoro"));
         assert_eq!(opacidade(&rt, "bip"), 1.0);
+        assert_eq!(opacidade(&rt, "gaveta-1"), 1.0);
+        // O aviso some; a gaveta, não.
         esperar(&mut rt, 4.0);
         assert!(elemento(&rt, "bip").is_none());
+        assert!(elemento(&rt, "gaveta-1").is_some());
     }
 
     #[test]

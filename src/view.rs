@@ -55,6 +55,10 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
         .hover_group()
         .on_hover_change(|s: &mut State, dentro, _| s.menu_aberto &= dentro)
         .child(rolagem);
+    // Embaixo do papel, que sobe para ela caber.
+    if let Some(gavetas) = controles::gavetas(s) {
+        janela = janela.child(gavetas);
+    }
     if let Some(aviso) = &s.aviso {
         janela = janela.child(controles::aviso(aviso));
     }

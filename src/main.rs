@@ -32,7 +32,7 @@ use crate::preferencias::Preferencias;
 use crate::servidor::{Evento, Servidor};
 use crate::som::Som;
 
-/// Por quanto tempo a janela avisa que uma gaveta abriu ou que a impressora bipou.
+/// Por quanto tempo a janela avisa que a impressora bipou.
 const TEMPO_DO_AVISO: f64 = 4.0;
 /// Quanto a janela fica parada antes de gravar o lugar dela: arrastar não grava a cada passo.
 const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
@@ -49,8 +49,8 @@ pub struct State {
     /// Por que a impressora não ligou.
     pub aviso: Option<String>,
     pub menu_aberto: bool,
-    /// Até quando a janela mostra que a gaveta 1 e a 2 abriram.
-    pub gavetas: [Option<f64>; 2],
+    /// Se a gaveta 1 e a 2 estão abertas. Ficam abertas até alguém fechar, como as de verdade.
+    pub gavetas: [bool; 2],
     /// Até quando a janela mostra que a impressora bipou.
     pub bip: Option<f64>,
     som: Som,
@@ -74,7 +74,7 @@ impl State {
             servidor: None,
             aviso: None,
             menu_aberto: false,
-            gavetas: [None; 2],
+            gavetas: [false; 2],
             bip: None,
             som,
             preferencias,
@@ -183,30 +183,27 @@ fn fechou(s: &mut State, _: &mut Tx) {
     }
 }
 
-/// Avisa que uma gaveta abriu ou que a impressora bipou, e tira o aviso depois de um tempo.
+/// Abre a gaveta que o programa pediu, e avisa que a impressora bipou, até um tempo depois.
 /// Devolve se mudou alguma coisa.
 fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     let mut mudou = false;
     for aviso in s.impressora.avisos() {
-        let ate = match aviso {
-            Aviso::Gaveta(n) => &mut s.gavetas[usize::from(n - 1)],
+        match aviso {
+            Aviso::Gaveta(n) => s.gavetas[usize::from(n - 1)] = true,
             Aviso::Bip(bip) => {
                 s.som.tocar(bip);
-                &mut s.bip
+                s.bip = Some(agora + TEMPO_DO_AVISO);
             }
-        };
-        *ate = Some(agora + TEMPO_DO_AVISO);
+        }
         mudou = true;
     }
-    for ate in s.gavetas.iter_mut().chain([&mut s.bip]) {
-        if ate.is_some_and(|ate| ate <= agora) {
-            *ate = None;
+    match s.bip {
+        Some(ate) if ate <= agora => {
+            s.bip = None;
             mudou = true;
         }
-    }
-    let proximo = s.gavetas.iter().chain([&s.bip]).flatten();
-    if let Some(ate) = proximo.min_by(|a, b| a.total_cmp(b)) {
-        tx.wake_after(Duration::from_secs_f64(ate - agora));
+        Some(ate) => tx.wake_after(Duration::from_secs_f64(ate - agora)),
+        None => {}
     }
     mudou
 }
