@@ -70,7 +70,7 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
 
 fn desenhar(s: &State, i: usize) -> El {
     let trecho = &s.impressora.papel().trechos()[i];
-    let modelo = s.impressora.modelo();
+    let largura = trecho.largura as f32 * ESCALA;
     let linha = el()
         .w_full()
         .h(altura(s, trecho))
@@ -78,12 +78,12 @@ fn desenhar(s: &State, i: usize) -> El {
         .items_start();
     match &trecho.conteudo {
         Conteudo::Linhas(linhas) => {
-            let altura_da_imagem = quantas(s, linhas) as f32 * ESCALA;
+            let altura_da_imagem = quantas(trecho, linhas) as f32 * ESCALA;
             let imagem = el()
-                .size(modelo.papel as f32 * ESCALA, altura_da_imagem)
-                .pixels(&imagem(s, trecho.id, linhas));
+                .size(largura, altura_da_imagem)
+                .pixels(&imagem(s, trecho, linhas));
             linha.child(
-                el().size(modelo.papel as f32 * ESCALA, altura(s, trecho))
+                el().size(largura, altura(s, trecho))
                     .justify_center()
                     .items_start()
                     .fill(cor("#F8F8F5"))
@@ -91,22 +91,26 @@ fn desenhar(s: &State, i: usize) -> El {
             )
         }
         // Corte parcial: um ponto no meio segura os dois cupons.
-        Conteudo::Corte => linha.child(el().size(8.0, ALTURA_DO_CORTE).fill(cor("#F8F8F5"))),
+        Conteudo::Corte { preso: true } => {
+            linha.child(el().size(8.0, ALTURA_DO_CORTE).fill(cor("#F8F8F5")))
+        }
+        Conteudo::Corte { preso: false } => linha,
     }
 }
 
-fn quantas(s: &State, linhas: &[u8]) -> usize {
-    linhas.len() / (s.impressora.modelo().papel / 8)
+fn quantas(trecho: &Trecho, linhas: &[u8]) -> usize {
+    linhas.len() / (trecho.largura / 8)
 }
 
-fn altura(s: &State, trecho: &Trecho) -> f32 {
+fn altura(_: &State, trecho: &Trecho) -> f32 {
     match &trecho.conteudo {
-        Conteudo::Linhas(linhas) => (quantas(s, linhas) as f32 * ESCALA).ceil(),
-        Conteudo::Corte => ALTURA_DO_CORTE,
+        Conteudo::Linhas(linhas) => (quantas(trecho, linhas) as f32 * ESCALA).ceil(),
+        Conteudo::Corte { .. } => ALTURA_DO_CORTE,
     }
 }
 
-fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
+fn imagem(s: &State, trecho: &Trecho, linhas: &[u8]) -> Pixels {
+    let id = trecho.id;
     let mut imagens = s.imagens.borrow_mut();
     if let Some((bytes, imagem)) = imagens.get(&id)
         && *bytes == linhas.len()
@@ -121,11 +125,7 @@ fn imagem(s: &State, id: u64, linhas: &[u8]) -> Pixels {
         .flat_map(|byte| (0..8).map(move |bit| byte & (0x80 >> bit) != 0))
         .flat_map(|ponto| if ponto { COR_DA_TINTA } else { COR_DO_PAPEL })
         .collect();
-    let imagem = Pixels::from_rgba(
-        s.impressora.modelo().papel as u32,
-        quantas(s, linhas) as u32,
-        rgba,
-    );
+    let imagem = Pixels::from_rgba(trecho.largura as u32, quantas(trecho, linhas) as u32, rgba);
     imagens.insert(id, (linhas.len(), imagem.clone()));
     imagem
 }

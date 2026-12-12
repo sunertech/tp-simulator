@@ -120,7 +120,12 @@ pub fn botoes(s: &State) -> El {
             })
         },
     );
-    let cortar = so_ligada(ligada, botao("cortar"), &CORTAR, "Cortar", BRANCO, |b| {
+    // Sem guilhotina, o papel se destaca na serrilha.
+    let cortar = match s.impressora.modelo().guilhotina {
+        true => "Cortar",
+        false => "Destacar",
+    };
+    let cortar = so_ligada(ligada, botao("cortar"), &CORTAR, cortar, BRANCO, |b| {
         b.on_press(|s: &mut State, tx: &mut Tx| {
             s.impressora.receber(Comando::AvancarECortar(0));
             tx.scroll_to_bottom(ROLAGEM);
@@ -335,7 +340,7 @@ fn so_ligada(
 mod tests {
     use super::*;
     use crate::escpos::Bip;
-    use crate::modelo::ELGIN_I9;
+    use crate::modelo::GENERICO_POS58;
     use crate::papel::Conteudo;
     use crate::preferencias::Preferencias;
     use crate::servidor::Servidor;
@@ -405,8 +410,8 @@ mod tests {
         let trechos = rt.state.impressora.papel().trechos().iter();
         trechos
             .map(|t| match &t.conteudo {
-                Conteudo::Linhas(l) => l.len() / (ELGIN_I9.papel / 8),
-                Conteudo::Corte => 0,
+                Conteudo::Linhas(l) => l.len() / (t.largura / 8),
+                Conteudo::Corte { .. } => 0,
             })
             .sum()
     }
@@ -414,7 +419,7 @@ mod tests {
     fn cortes(rt: &Janela) -> usize {
         let trechos = rt.state.impressora.papel().trechos().iter();
         trechos
-            .filter(|t| matches!(t.conteudo, Conteudo::Corte))
+            .filter(|t| matches!(t.conteudo, Conteudo::Corte { .. }))
             .count()
     }
 
@@ -477,6 +482,34 @@ mod tests {
         clicar(&mut rt, "energia");
         let endereco = rt.state.servidor.as_ref().unwrap().endereco();
         TcpStream::connect(endereco).unwrap();
+    }
+
+    #[test]
+    fn papel_de_outra_largura_e_outro_rolo() {
+        let mut rt = abrir();
+        clicar(&mut rt, "avancar");
+        let antes = pontos(&rt);
+        clicar(&mut rt, "modelo");
+        clicar(&mut rt, "generico-pos-58");
+        esperar(&mut rt, 1.0);
+        // O papel de 80 mm fica, separado do rolo novo, que já vai da cabeça à serrilha.
+        let trechos = rt.state.impressora.papel().trechos();
+        let novo = trechos.iter().position(|t| t.largura == 464).unwrap();
+        assert!(trechos[..novo].iter().all(|t| t.largura == 640));
+        assert!(trechos[novo..].iter().all(|t| t.largura == 464));
+        let separacao = &trechos[novo].conteudo;
+        assert!(matches!(separacao, Conteudo::Corte { preso: false }));
+        assert_eq!(pontos(&rt), antes + GENERICO_POS58.ate_guilhotina);
+        // Destacar não deixa ponto preso.
+        clicar(&mut rt, "cortar");
+        esperar(&mut rt, 3.0);
+        let trechos = rt.state.impressora.papel().trechos();
+        let ultimo_corte = trechos.iter().rev().find_map(|t| match t.conteudo {
+            Conteudo::Corte { preso } => Some(preso),
+            Conteudo::Linhas(_) => None,
+        });
+        assert_eq!(ultimo_corte, Some(false));
+        assert_eq!(cortes(&rt), 2);
     }
 
     #[test]

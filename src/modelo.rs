@@ -20,6 +20,13 @@ pub struct Modelo {
     pub altura_da_linha: usize,
     /// Quantas linhas de pontos imprime por segundo.
     pub velocidade: usize,
+    /// Sem guilhotina, os comandos de corte não fazem nada, e o papel se destaca na serrilha, a
+    /// `ate_guilhotina` da cabeça.
+    pub guilhotina: bool,
+    /// Se tem onde ligar a gaveta.
+    pub gaveta: bool,
+    /// Com que comando o programa toca o bip no ESC/POS.
+    pub bip: ComandoDoBip,
     /// O que responde ao `GS I` 1, 2 e 3: o modelo, os acessórios e a versão.
     pub identidade: [u8; 3],
     /// Os conjuntos de comandos que entende. O primeiro é o de fábrica.
@@ -32,6 +39,16 @@ pub enum Protocolo {
     EscPos,
     /// O da Bematech.
     EscBema,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ComandoDoBip {
+    /// `ESC ( A`, no formato da Elgin e da Bematech.
+    EscParenteses,
+    /// `ESC B n t` e `ESC C m t n`, os das genéricas de 80 mm.
+    EscB,
+    /// O bip, se há, só avisa de erros.
+    Nenhum,
 }
 
 /// Um conjunto de comandos, e como a impressora fica quando ele está em uso.
@@ -52,7 +69,14 @@ pub struct Conjunto {
 }
 
 /// Os modelos do menu, na ordem em que aparecem.
-pub static MODELOS: [&Modelo; 3] = [&ELGIN_I9, &BEMATECH_MP4200_TH, &EPSON_TM_T20];
+pub static MODELOS: [&Modelo; 6] = [
+    &ELGIN_I9,
+    &BEMATECH_MP4200_TH,
+    &EPSON_TM_T20,
+    &CITIZEN_CMP20,
+    &GENERICO_POS58,
+    &GENERICO_POS80,
+];
 
 pub static ELGIN_I9: Modelo = Modelo {
     nome: "Elgin i9",
@@ -65,6 +89,9 @@ pub static ELGIN_I9: Modelo = Modelo {
     altura_da_linha: 30,
     // 150 mm/s, uma estimativa: 300 mm/s é o máximo no manual, que não se alcança em um cupom curto.
     velocidade: 1_200,
+    guilhotina: true,
+    gaveta: true,
+    bip: ComandoDoBip::EscParenteses,
     // Os números da Epson: um modelo com guilhotina, versão 1.
     identidade: [0x20, 0x02, 0x01],
     conjuntos: &[Conjunto {
@@ -101,6 +128,9 @@ pub static BEMATECH_MP4200_TH: Modelo = Modelo {
     altura_da_linha: 34,
     // 125 mm/s, metade da máxima do manual, como na i9.
     velocidade: 1_000,
+    guilhotina: true,
+    gaveta: true,
+    bip: ComandoDoBip::EscParenteses,
     // O modelo, a guilhotina e uma versão qualquer.
     identidade: [0x55, 0x02, 0x10],
     conjuntos: &[
@@ -159,6 +189,9 @@ pub static EPSON_TM_T20: Modelo = Modelo {
     altura_da_linha: 30,
     // 75 mm/s, metade da máxima do manual, como na i9.
     velocidade: 600,
+    guilhotina: true,
+    gaveta: true,
+    bip: ComandoDoBip::EscParenteses,
     // Os mesmos números da i9: o manual não traz os da TM-T20.
     identidade: [0x20, 0x02, 0x01],
     conjuntos: &[Conjunto {
@@ -185,6 +218,130 @@ pub static EPSON_TM_T20: Modelo = Modelo {
     }],
 };
 
+/// Do manual técnico, revisão 1.00 de 2014. É portátil: não tem guilhotina nem gaveta.
+pub static CITIZEN_CMP20: Modelo = Modelo {
+    nome: "Citizen CMP-20",
+    fabricante: "CITIZEN",
+    chave: "citizen-cmp-20",
+    // 58 mm.
+    papel: 464,
+    // Estimativa, a mesma da i9: o manual não diz onde fica a serrilha.
+    ate_guilhotina: 96,
+    // 1/6 de polegada.
+    altura_da_linha: 34,
+    // 40 mm/s, metade da máxima do manual.
+    velocidade: 320,
+    guilhotina: false,
+    gaveta: false,
+    bip: ComandoDoBip::Nenhum,
+    // O manual não traz o `GS I`: os números da i9, sem a guilhotina.
+    identidade: [0x20, 0x00, 0x01],
+    conjuntos: &[Conjunto {
+        protocolo: Protocolo::EscPos,
+        // 48 mm: 32 colunas na fonte A e 42 na B.
+        impressao: 384,
+        fontes: [Fonte::A, Fonte::B],
+        // O manual lista 21 páginas, mas não os números. Estes são os do perfil genérico do
+        // escpos_buffer, que tem quase as mesmas páginas. Faltam a japonesa, a árabe, a hebraica,
+        // a grega, a turca, a Mazovia e as da Europa Oriental.
+        paginas: &[
+            (0, Pagina::Tabela(pagina::PC437)),
+            (2, Pagina::Tabela(pagina::PC850)),
+            (3, Pagina::Tabela(pagina::PC860)),
+            (4, Pagina::Tabela(pagina::PC863)),
+            (5, Pagina::Tabela(pagina::PC865)),
+            (6, Pagina::Tabela(pagina::WPC1252)),
+            (7, Pagina::Tabela(pagina::PC866)),
+            (8, Pagina::Tabela(pagina::PC852)),
+            (9, Pagina::Tabela(pagina::PC858)),
+        ],
+        altura_das_barras: 162,
+        legenda_acima: false,
+        // Avança de ponto em ponto, e não tem o `GS P`.
+        meio_ponto: false,
+    }],
+};
+
+/// A POS-58 genérica é a Dehan POS-58A, do manual do usuário (PD02-058): sem guilhotina e sem bip.
+pub static GENERICO_POS58: Modelo = Modelo {
+    nome: "Genérico POS-58",
+    fabricante: "Genérico",
+    chave: "generico-pos-58",
+    papel: 464,
+    // Estimativa, a mesma da i9: o manual não diz onde fica a serrilha.
+    ate_guilhotina: 96,
+    // A do `ESC 2`.
+    altura_da_linha: 30,
+    // 45 mm/s, metade da máxima do manual.
+    velocidade: 360,
+    guilhotina: false,
+    gaveta: true,
+    bip: ComandoDoBip::Nenhum,
+    // O manual não traz o `GS I`: os números da i9, sem a guilhotina.
+    identidade: [0x20, 0x00, 0x01],
+    conjuntos: &[Conjunto {
+        protocolo: Protocolo::EscPos,
+        // 48 mm: 32 colunas na fonte A e 48 na menor, de 8×16.
+        impressao: 384,
+        fontes: [Fonte::A, Fonte::E],
+        // Numeração própria. Faltam a 857 (3), a 861 (5) e a 862 (8).
+        paginas: &[
+            (0, Pagina::Tabela(pagina::PC437)),
+            (1, Pagina::Tabela(pagina::PC850)),
+            (2, Pagina::Tabela(pagina::PC852)),
+            (4, Pagina::Tabela(pagina::PC860)),
+            (6, Pagina::Tabela(pagina::PC863)),
+            (7, Pagina::Tabela(pagina::PC858)),
+        ],
+        altura_das_barras: 50,
+        legenda_acima: false,
+        meio_ponto: false,
+    }],
+};
+
+/// A POS-80 genérica segue o manual de comandos da família POS-80XX, a mesma da Elgin i8.
+pub static GENERICO_POS80: Modelo = Modelo {
+    nome: "Genérico POS-80",
+    fabricante: "Genérico",
+    chave: "generico-pos-80",
+    papel: 640,
+    // Estimativa, a mesma da i9: o manual não informa.
+    ate_guilhotina: 96,
+    // 1/6 de polegada, a do manual.
+    altura_da_linha: 34,
+    // 150 mm/s, a da i9: o manual não informa.
+    velocidade: 1_200,
+    guilhotina: true,
+    gaveta: true,
+    bip: ComandoDoBip::EscB,
+    // O manual não traz o `GS I`: os números da i9.
+    identidade: [0x20, 0x02, 0x01],
+    conjuntos: &[Conjunto {
+        protocolo: Protocolo::EscPos,
+        // 72 mm: 48 colunas na fonte A e 64 na B. O manual dá 512 pontos, a largura da TM-T88 da
+        // Epson, de onde o texto dele foi copiado.
+        impressao: 576,
+        fontes: [Fonte::A, Fonte::B],
+        // A numeração da Epson. Faltam a japonesa, a da Europa Ocidental (6), a grega, a hebraica,
+        // a 755, as iranianas e a letã.
+        paginas: &[
+            (0, Pagina::Tabela(pagina::PC437)),
+            (2, Pagina::Tabela(pagina::PC850)),
+            (3, Pagina::Tabela(pagina::PC860)),
+            (4, Pagina::Tabela(pagina::PC863)),
+            (5, Pagina::Tabela(pagina::PC865)),
+            (16, Pagina::Tabela(pagina::WPC1252)),
+            (17, Pagina::Tabela(pagina::PC866)),
+            (18, Pagina::Tabela(pagina::PC852)),
+            (19, Pagina::Tabela(pagina::PC858)),
+        ],
+        altura_das_barras: 162,
+        legenda_acima: false,
+        // O manual dá a unidade da TM-T88, 1/360 de polegada, que não cabe numa cabeça de 203 dpi.
+        meio_ponto: false,
+    }],
+};
+
 impl Modelo {
     /// O conjunto deste protocolo, se o modelo o entende.
     pub fn conjunto(&self, protocolo: Protocolo) -> Option<&'static Conjunto> {
@@ -203,10 +360,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn o_papel_e_o_mesmo_em_todos_os_modelos() {
-        // Trocar de modelo mantém o papel impresso, com a mesma largura.
+    fn a_impressao_cabe_no_papel() {
         for modelo in MODELOS {
-            assert_eq!(modelo.papel, ELGIN_I9.papel);
+            assert_eq!(modelo.papel % 8, 0, "{} pontos por byte", modelo.nome);
             for conjunto in modelo.conjuntos {
                 assert!(conjunto.impressao <= modelo.papel);
                 assert_eq!(conjunto.impressao % 2, 0, "centralizada em pontos inteiros");

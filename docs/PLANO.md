@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: as seis etapas estão prontas.
+Situação: as sete etapas estão prontas.
 
 ## A janela
 
@@ -29,11 +29,14 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
 - **Avançar.** Um clique avança uma linha; segurar avança várias, como o botão da i9.
 - **Velocidade.** O papel sai aos poucos, na velocidade do modelo (150 mm/s na i9), e a janela o
   acompanha.
-- **Cortar.** Separa o cupom atual e começa outro.
+- **Cortar.** Separa o cupom atual e começa outro. Nas impressoras sem guilhotina, a POS-58 e a
+  CMP-20, o botão se chama "Destacar" e separa o cupom de vez, sem o ponto que o corte parcial deixa.
 - **Desligar.** Fecha a porta 9100: quem tentar imprimir recebe conexão recusada. O papel impresso
   continua na tela. O botão vira "Ligar".
-- **Menu de modelo.** Elgin i9, Bematech MP-4200 TH ou Epson TM-T20. Trocar é como desligar uma impressora e
-  ligar a outra: o que faltava imprimir se perde e o papel impresso continua na tela.
+- **Menu de modelo.** Elgin i9, Bematech MP-4200 TH, Epson TM-T20, Citizen CMP-20, Genérico POS-58
+  ou Genérico POS-80. Trocar é como desligar uma impressora e ligar a outra: o que faltava imprimir
+  se perde e o papel impresso continua na tela. Se o papel da outra tem outra largura, ela começa um
+  rolo novo, separado do anterior.
 - **Porta ocupada.** Aparece sem o mouse, porque sem ele nada imprimiria e não haveria explicação.
 - **Gaveta e bip.** Quando o programa abre a gaveta 1 ou a 2, ou toca o aviso sonoro, a janela avisa
   por 4 segundos, também sem o mouse. É a única forma de ver que o comando chegou. O bip também
@@ -64,7 +67,7 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | `src/barras.rs` | Códigos de barras. |
 | `src/codigos.rs` | QR Code e PDF417. |
 | `src/imagem.rs` | Imagens que saem no meio da linha e logos gravados. |
-| `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. Cada linha tem a largura do papel, 80 mm, e cada conjunto de comandos imprime centralizado nela. |
+| `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. Cada trecho guarda a largura do papel em que saiu, 80 ou 58 mm, e cada conjunto de comandos imprime centralizado nela. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
 | `src/preferencias.rs` | Lembra o modelo e o lugar da janela de uma vez para a outra. |
@@ -274,6 +277,35 @@ O meio ponto vem dos exemplos da Epson para a TM-T20 e do guia da TM-T20IV, que 
 A TM-T20 não tem bip. Ele é um acessório, ligado no lugar da gaveta. O simulador bipa com o
 `ESC ( A`, como se ela o tivesse, e ignora o `BEL`, como na i9.
 
+## As genéricas e a Citizen CMP-20
+
+São as impressoras do perfil `generic` do escpos_buffer. Os manuais estão em
+`packages/escpos_buffer/docs`, no app:
+
+- **Citizen CMP-20:** manual técnico, revisão 1.00 de 2014.
+- **POS-58:** manual do usuário da Dehan POS-58A (PD02-058).
+- **POS-80:** manual de comandos da família POS-80XX, a mesma da Elgin i8.
+
+Todas entendem só ESC/POS.
+
+| Item | CMP-20 | POS-58 | POS-80 |
+|---|---|---|---|
+| Papel e impressão | 58 mm, 48 mm = 384 pontos | 58 mm, 48 mm = 384 pontos | 80 mm, 72 mm = 576 pontos |
+| Fontes (colunas) | A 12×24 (32), B 9×17 (42) | A 12×24 (32), 8×16 (48) | A 12×24 (48), B 9×17 (64) |
+| Códigos de página (`ESC t`) | 0 PC437, 2 PC850, 3 PC860, 4 PC863, 5 PC865, 6 WPC1252, 7 PC866, 8 PC852, 9 PC858 | 0 PC437, 1 PC850, 2 PC852, 4 PC860, 6 PC863, 7 PC858 | os da Epson: 0, 2, 3, 4, 5, 16 WPC1252, 17, 18, 19 |
+| Altura da linha | 1/6 de polegada | 30 pontos | 1/6 de polegada |
+| Velocidade (máxima) | 40 mm/s (80) | 45 mm/s (90) | 150 mm/s (não informada) |
+| Guilhotina | não: destaca-se | não: destaca-se | sim, só o corte parcial |
+| Gaveta | não | sim | sim |
+| Bip | não | não | `ESC B n t` e `ESC C m t n` |
+| Código de barras | 162 pontos | 50 pontos | 162 pontos |
+
+Na POS-58 e na CMP-20, os comandos de corte (`GS V`, `ESC i`, `ESC m`) não fazem nada. Na CMP-20, os
+da gaveta também não, e nas três o `ESC ( A` não bipa.
+
+O `ESC B n t` da POS-80 toca n vezes, cada uma por t × 50 ms, com a mesma pausa entre elas. O
+`ESC C m t n` faz o mesmo, m vezes, quando n é 1 ou 3; com outro n só pisca a luz.
+
 ## Etapas
 
 Cada uma termina com algo que dá para usar.
@@ -294,6 +326,9 @@ Cada uma termina com algo que dá para usar.
    ESC/Bema com acentos em UTF-8 sai alinhado.
 6. **Epson TM-T20 (pronta).** Novo conjunto de dados em `modelo.rs`, no ESC/POS.
    *Pronto quando:* o cupom de 48 colunas sai igual ao da i9, e o papel anda em meios pontos.
+7. **Genéricas e Citizen CMP-20 (pronta).** Papel de 58 mm, impressora sem guilhotina e o bip das
+   genéricas.
+   *Pronto quando:* um cupom de 32 colunas sai inteiro no papel de 58 mm, e o botão o destaca.
 
 ## Pontos em aberto
 
@@ -308,8 +343,8 @@ Cada uma termina com algo que dá para usar.
   MP-4200 TH, a máxima é 250 mm/s, e o simulador usa 125 mm/s. Na TM-T20, 150 mm/s e 75 mm/s.
 - **Altura da linha.** Também não consta no manual. Um clique em Avançar anda 3,75 mm, o mais comum
   nas impressoras ESC/POS. Na MP-4200 TH anda 1/6 de polegada, a linha padrão do manual.
-- **Fonte dos caracteres.** As originais da Elgin, da Bematech e da Epson não são públicas, então o
-  desenho das letras difere do real. A terceira fonte da i9 (9×24) sai como a 9×17, e a condensada do ESC/Bema,
+- **Fonte dos caracteres.** As originais das impressoras não são públicas, então o desenho das
+  letras difere do real. A terceira fonte da i9 (9×24) sai como a 9×17, e a condensada do ESC/Bema,
   cuja altura o manual não informa, também.
 - **Códigos de página.** Os números do `ESC t` são os da Epson: o manual da i9 lista as páginas na
   mesma ordem, mas sem números, e não diz qual é a padrão. Convém conferir em uma i9. Faltam a
@@ -352,5 +387,23 @@ Cada uma termina com algo que dá para usar.
   real.
 - **BEL na MP-4200 TH.** O manual não traz o `BEL` no ESC/Bema, mas há programas que o enviam para
   tocar o bip. O simulador toca 0,2 segundo.
+- **Números das genéricas e da CMP-20 a conferir.**
+  - A distância até a serrilha e até a guilhotina não consta nos manuais. O simulador usa os 12 mm
+    da i9.
+  - O manual da CMP-20 lista 21 páginas sem os números. O simulador usa os do perfil `generic` do
+    escpos_buffer, que tem quase as mesmas páginas.
+  - O texto do manual da POS-80 vem do da TM-T88 da Epson, de 180 dpi: dá 512 pontos de largura e o
+    avanço em 1/360 de polegada. O simulador usa 576 pontos e avança de ponto em ponto, como numa
+    cabeça de 203 dpi. A velocidade não consta; o simulador usa a da i9.
+  - O `GS I` não consta em nenhum dos três manuais. O simulador responde os números da i9.
+- **O que falta nas genéricas e na CMP-20:**
+  - **Páginas de código:** na POS-58, a 857, a 861 e a 862; na POS-80, oito das 17; na CMP-20, 12
+    das 21.
+  - **`ESC R`:** os acentos por país, que o escpos_buffer liga com `ESC R 12` (América Latina). Ele
+    troca as letras de `@ [ \ ] ^ { | } ~`.
+  - **Comandos ausentes do manual da POS-58A:** ele não lista `ESC M`, `ESC E`, `GS !`, `GS v 0`,
+    nem o QR Code. No simulador, eles funcionam, porque a maioria das POS-58 os tem.
+  - **`ESC ( A` na POS-80:** a i8, da mesma família, o imprime como texto ("Aad"). O simulador só
+    o ignora.
 - **rune é pré-lançamento.** A versão está fixada no `Cargo.toml`. Ao atualizar, mudar o `rev` em
   todas as linhas ao mesmo tempo.

@@ -23,13 +23,17 @@ pub struct Papel {
 pub struct Trecho {
     /// Não muda quando outros trechos entram ou saem.
     pub id: u64,
+    /// A largura do papel em que saiu, em pontos.
+    pub largura: usize,
     pub conteudo: Conteudo,
 }
 
 pub enum Conteudo {
     /// Linhas de pontos, uma depois da outra, 8 pontos por byte.
     Linhas(Vec<u8>),
-    Corte,
+    /// Com `preso`, foi um corte parcial: um ponto segura os dois cupons. Sem ele, o papel foi
+    /// destacado, ou é outro rolo.
+    Corte { preso: bool },
 }
 
 impl Papel {
@@ -67,15 +71,25 @@ impl Papel {
         self.sair(vec![0; linhas * self.bytes_por_linha()]);
     }
 
-    /// Outra impressora, com o mesmo papel.
+    /// Outra impressora. Com papel de outra largura, é outro rolo, que começa separado do de antes.
     pub fn trocar_modelo(&mut self, modelo: &'static Modelo) {
-        assert_eq!(modelo.papel, self.modelo.papel);
+        let outro_rolo = modelo.papel != self.modelo.papel;
         self.modelo = modelo;
+        if !outro_rolo {
+            return;
+        }
+        match self.trechos.last_mut().map(|t| &mut t.conteudo) {
+            Some(Conteudo::Corte { preso }) => *preso = false,
+            Some(_) => self.novo_trecho(Conteudo::Corte { preso: false }),
+            None => {}
+        }
+        self.adicionar(&vec![0; modelo.ate_guilhotina * self.bytes_por_linha()]);
     }
 
-    /// Corta onde a guilhotina está, sem avançar.
+    /// Corta onde a guilhotina está, sem avançar. Sem guilhotina, é onde se destaca o papel.
     pub fn cortar(&mut self) {
-        self.saindo.push_back(Conteudo::Corte);
+        let preso = self.modelo.guilhotina;
+        self.saindo.push_back(Conteudo::Corte { preso });
     }
 
     /// Se ainda falta papel sair.
@@ -105,7 +119,7 @@ impl Papel {
                         self.saindo.push_front(Conteudo::Linhas(depois));
                     }
                 }
-                Conteudo::Corte => self.guilhotina(),
+                Conteudo::Corte { preso } => self.guilhotina(preso),
             }
         }
         andou
@@ -118,11 +132,11 @@ impl Papel {
         }
     }
 
-    fn guilhotina(&mut self) {
+    fn guilhotina(&mut self, preso: bool) {
         // O papel entre a cabeça e a guilhotina fica preso ao próximo cupom.
         let resto = self.tirar_do_fim(self.modelo.ate_guilhotina);
         if matches!(self.trechos.last(), Some(t) if matches!(t.conteudo, Conteudo::Linhas(_))) {
-            self.novo_trecho(Conteudo::Corte);
+            self.novo_trecho(Conteudo::Corte { preso });
         }
         self.adicionar(&resto);
     }
@@ -133,6 +147,7 @@ impl Papel {
         }
         self.trechos.push(Trecho {
             id: self.proximo_id,
+            largura: self.modelo.papel,
             conteudo,
         });
         self.proximo_id += 1;
@@ -140,9 +155,14 @@ impl Papel {
 
     fn adicionar(&mut self, mut linhas: &[u8]) {
         let cheio = LINHAS_POR_TRECHO * self.bytes_por_linha();
+        let largura = self.modelo.papel;
         while !linhas.is_empty() {
-            match self.trechos.last_mut().map(|t| &mut t.conteudo) {
-                Some(Conteudo::Linhas(l)) if l.len() < cheio => {
+            match self.trechos.last_mut() {
+                Some(Trecho {
+                    conteudo: Conteudo::Linhas(l),
+                    largura: deste,
+                    ..
+                }) if l.len() < cheio && *deste == largura => {
                     let (agora, depois) = linhas.split_at(linhas.len().min(cheio - l.len()));
                     l.extend_from_slice(agora);
                     linhas = depois;
@@ -156,10 +176,19 @@ impl Papel {
     fn tirar_do_fim(&mut self, linhas: usize) -> Vec<u8> {
         let total = linhas * self.bytes_por_linha();
         let mut tiradas = Vec::new();
+        let largura = self.modelo.papel;
         while tiradas.len() < total {
-            let Some(Conteudo::Linhas(l)) = self.trechos.last_mut().map(|t| &mut t.conteudo) else {
+            let Some(Trecho {
+                conteudo: Conteudo::Linhas(l),
+                largura: deste,
+                ..
+            }) = self.trechos.last_mut()
+            else {
                 break;
             };
+            if *deste != largura {
+                break;
+            }
             let mut parte = l.split_off(l.len().saturating_sub(total - tiradas.len()));
             if l.is_empty() {
                 self.trechos.pop();

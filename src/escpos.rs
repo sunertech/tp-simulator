@@ -7,7 +7,7 @@ use crate::barras::Tipo;
 use crate::codigos::{Correcao, Pdf417, Qr};
 use crate::escbema;
 use crate::imagem::Imagem;
-use crate::modelo::{Conjunto, ELGIN_I9, Modelo, Protocolo};
+use crate::modelo::{ComandoDoBip, Conjunto, ELGIN_I9, Modelo, Protocolo};
 use crate::pagina::Pagina;
 
 pub const DLE: u8 = 0x10;
@@ -37,6 +37,8 @@ pub enum Fonte {
     C,
     /// 10,5×24 pontos: a menor da Bematech no ESC/POS.
     D,
+    /// 8×16 pontos: a menor da POS-58.
+    E,
 }
 
 /// Letras com metade da altura, no alto ou no pé da linha.
@@ -308,6 +310,11 @@ impl Interpretador {
         }
         match self.conjunto.protocolo {
             Protocolo::EscPos if self.qr_da_bematech(c) => escbema::tamanho(c),
+            Protocolo::EscPos if self.modelo.bip == ComandoDoBip::EscB => match c {
+                [ESC, b'B', ..] => 4,
+                [ESC, b'C', ..] => 5,
+                _ => tamanho(c),
+            },
             Protocolo::EscPos => tamanho(c),
             Protocolo::EscBema => escbema::tamanho(c),
         }
@@ -496,8 +503,8 @@ fn executar(
         false => n.into(),
     };
     let comando = match c[..] {
-        [GS, b'V', _, n] => Comando::AvancarECortar(vertical(n)),
-        [GS, b'V', _] | [ESC, b'i' | b'm'] => Comando::Cortar,
+        [GS, b'V', _, n] if modelo.guilhotina => Comando::AvancarECortar(vertical(n)),
+        [GS, b'V', _] | [ESC, b'i' | b'm'] if modelo.guilhotina => Comando::Cortar,
         [ESC, b'd', n] => Comando::AvancarLinhas(n.into()),
         [ESC, b'J', n] => Comando::AvancarPontos(vertical(n)),
         [ESC, b'2'] => Comando::EntreLinhas(None),
@@ -570,19 +577,36 @@ fn executar(
         },
         // O servidor já respondeu.
         [DLE, 0x04, _] => return Estado::Livre,
-        [ESC, b'p', m @ (0 | 1 | b'0' | b'1'), _, _] | [DLE, 0x14, 1, m @ (0 | 1), _] => {
+        [ESC, b'p', m @ (0 | 1 | b'0' | b'1'), _, _] | [DLE, 0x14, 1, m @ (0 | 1), _]
+            if modelo.gaveta =>
+        {
             Comando::AbrirGaveta(1 + (m & 1))
         }
         // O bip da Elgin e da Bematech: quantas vezes (até 63), e o tempo ligado e desligado em
         // décimos de segundo.
-        [ESC, b'(', b'A', 5, 0, b'a', b'd', vezes, ligado, desligado] => match vezes {
-            0 => return Estado::Livre,
-            _ => Comando::Bipar(Bip {
-                vezes: vezes.min(63),
-                ligado: Duration::from_millis(100 * u64::from(ligado)),
-                desligado: Duration::from_millis(100 * u64::from(desligado)),
-            }),
-        },
+        [ESC, b'(', b'A', 5, 0, b'a', b'd', vezes, ligado, desligado]
+            if modelo.bip == ComandoDoBip::EscParenteses =>
+        {
+            match vezes {
+                0 => return Estado::Livre,
+                _ => Comando::Bipar(Bip {
+                    vezes: vezes.min(63),
+                    ligado: Duration::from_millis(100 * u64::from(ligado)),
+                    desligado: Duration::from_millis(100 * u64::from(desligado)),
+                }),
+            }
+        }
+        // O bip das genéricas: quantas vezes (até 9), e quanto toca cada uma, em vezes de 50 ms.
+        // O `ESC C` também pisca a luz, e só bipa se o último número pedir.
+        [ESC, b'B', vezes @ 1..=255, tempo @ 1..=255] if modelo.bip == ComandoDoBip::EscB => {
+            Comando::Bipar(bip_das_genericas(vezes.min(9), tempo.min(9)))
+        }
+        [ESC, b'C', vezes @ 1..=255, tempo @ 1..=255, 1 | 3]
+            if modelo.bip == ComandoDoBip::EscB =>
+        {
+            Comando::Bipar(bip_das_genericas(vezes.min(20), tempo.min(20)))
+        }
+        [ESC, b'B' | b'C', ..] if modelo.bip == ComandoDoBip::EscB => return Estado::Livre,
         // Com papel, e com a gaveta fechada.
         [GS, b'r', 1 | b'1'] | [ESC, b'v'] => Comando::Responder(&[0]),
         [GS, b'r', 2 | b'2'] => Comando::Responder(&[1]),
@@ -593,6 +617,16 @@ fn executar(
     };
     saida.push(comando);
     Estado::Livre
+}
+
+/// Cada toque dura `tempo` vezes 50 ms, e a pausa entre eles também.
+fn bip_das_genericas(vezes: u8, tempo: u8) -> Bip {
+    let tempo = Duration::from_millis(50 * u64::from(tempo));
+    Bip {
+        vezes,
+        ligado: tempo,
+        desligado: tempo,
+    }
 }
 
 /// As imagens e os logos, que são iguais nos dois conjuntos de comandos.
@@ -797,7 +831,8 @@ impl Faixa {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelo::BEMATECH_MP4200_TH;
+    use crate::modelo::{BEMATECH_MP4200_TH, CITIZEN_CMP20, GENERICO_POS58, GENERICO_POS80};
+    use crate::pagina;
 
     const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
     const COMPRIMIDO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/comprimido.bin");
@@ -902,6 +937,69 @@ mod tests {
         );
         assert_eq!(na_bematech(b"\x07"), [ms(200)]);
         assert!(ler(b"\x07").is_empty());
+    }
+
+    fn no(modelo: &'static Modelo, bytes: &[u8]) -> Vec<Comando> {
+        Interpretador::novo(modelo).receber(bytes)
+    }
+
+    #[test]
+    fn a_pos_80_bipa_com_esc_b_e_esc_c() {
+        let bip = |vezes, ms| {
+            let tempo = Duration::from_millis(ms);
+            Comando::Bipar(Bip {
+                vezes,
+                ligado: tempo,
+                desligado: tempo,
+            })
+        };
+        // Como o escpos_buffer bipa a Elgin i8, da mesma família. O `ESC C` com 2 só pisca a luz.
+        let bytes = b"\x1BB\x02\x04\x1BC\x03\x02\x01\x1BC\x03\x02\x02\x1BB\x00\x01";
+        assert_eq!(no(&GENERICO_POS80, bytes), [bip(2, 200), bip(3, 100)]);
+        let elgin = no(&GENERICO_POS80, b"\x1B(A\x05\x00ad\x02\x02\x01");
+        assert!(matches!(elgin[..], [Comando::Ignorado(_)]));
+    }
+
+    #[test]
+    fn sem_guilhotina_gaveta_ou_bip_os_comandos_nao_fazem_nada() {
+        let comandos = [
+            &b"\x1DVB\x00"[..],
+            b"\x1DV\x01",
+            b"\x1Bm",
+            b"\x1B(A\x05\x00ad\x02\x02\x01",
+        ];
+        for bytes in comandos {
+            assert!(matches!(
+                no(&GENERICO_POS58, bytes)[..],
+                [Comando::Ignorado(_)]
+            ));
+        }
+        for bytes in comandos
+            .iter()
+            .chain(&[&b"\x1Bp\x00\x19\x19"[..], b"\x10\x14\x01\x00\x05"])
+        {
+            assert!(matches!(
+                no(&CITIZEN_CMP20, bytes)[..],
+                [Comando::Ignorado(_)]
+            ));
+        }
+        // A POS-58 tem gaveta.
+        assert_eq!(
+            no(&GENERICO_POS58, b"\x1Bp\x00\x19\x19"),
+            [Comando::AbrirGaveta(1)]
+        );
+    }
+
+    #[test]
+    fn a_pos_58_numera_as_paginas_do_jeito_dela() {
+        let pagina = |tabela| Comando::PaginaDeCodigo(Pagina::Tabela(tabela));
+        let comandos = no(&GENERICO_POS58, b"\x1Bt\x01\x1Bt\x02\x1Bt\x07");
+        let esperado = [pagina::PC850, pagina::PC852, pagina::PC858].map(pagina);
+        assert_eq!(comandos, esperado);
+        assert!(matches!(
+            no(&GENERICO_POS58, b"\x1Bt\x10")[..],
+            [Comando::Ignorado(_)]
+        ));
     }
 
     #[test]

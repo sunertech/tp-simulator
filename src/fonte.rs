@@ -14,6 +14,8 @@ static C: LazyLock<Desenho> =
 // 22 linhas de pontos, embaixo, nas 24 da letra.
 static D: LazyLock<Desenho> =
     LazyLock::new(|| ler(include_str!("../fontes/ter-u22b.bdf"), 21, 0, 2));
+static E: LazyLock<Desenho> =
+    LazyLock::new(|| ler(include_str!("../fontes/ter-u16b.bdf"), 16, 0, 0));
 
 pub struct Desenho {
     /// Até onde a letra pode ter pontos.
@@ -31,6 +33,7 @@ impl Desenho {
             Fonte::B => &B,
             Fonte::C => &C,
             Fonte::D => &D,
+            Fonte::E => &E,
         }
     }
 
@@ -54,7 +57,8 @@ fn ler(bdf: &str, meios: usize, direita: u32, acima: usize) -> Desenho {
             .lines()
             .skip_while(|l| *l != "BITMAP")
             .skip(1)
-            .map_while(|l| u16::from_str_radix(l, 16).ok());
+            // Uma letra de até 8 pontos de largura tem um byte por linha.
+            .map_while(|l| Some(u16::from_str_radix(l, 16).ok()? << (16 - 4 * l.len().min(4))));
         if let Some(letra) = codigo.and_then(char::from_u32) {
             let linhas = std::iter::repeat_n(0, acima).chain(pontos.map(|p| p >> direita));
             letras.insert(letra, linhas.collect());
@@ -86,6 +90,7 @@ mod tests {
             (Fonte::B, 9, 17),
             (Fonte::C, 14, 24),
             (Fonte::D, 11, 24),
+            (Fonte::E, 8, 16),
         ] {
             let desenho = Desenho::de(fonte);
             assert_eq!((desenho.largura, desenho.altura()), (largura, altura));

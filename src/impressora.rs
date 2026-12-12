@@ -675,7 +675,7 @@ mod tests {
     use super::*;
     use crate::codigos::Correcao;
     use crate::escpos::Interpretador;
-    use crate::modelo::{BEMATECH_MP4200_TH, ELGIN_I9, EPSON_TM_T20, MODELOS};
+    use crate::modelo::{BEMATECH_MP4200_TH, ELGIN_I9, EPSON_TM_T20, GENERICO_POS58, MODELOS};
     use crate::papel::{Conteudo, LINHAS_POR_TRECHO, MAXIMO_DE_TRECHOS};
 
     const PADRAO: &[u8] = include_bytes!("../tests/fixtures/elgin-i9/padrao.bin");
@@ -711,7 +711,7 @@ mod tests {
         for trecho in impressora.papel.trechos() {
             match &trecho.conteudo {
                 Conteudo::Linhas(l) => cupons.last_mut().unwrap().extend_from_slice(l),
-                Conteudo::Corte => cupons.push(Vec::new()),
+                Conteudo::Corte { .. } => cupons.push(Vec::new()),
             }
         }
         cupons
@@ -865,6 +865,8 @@ mod tests {
     /// O que foi impresso, sem o papel que já estava lá.
     struct Impresso {
         pontos: Vec<u8>,
+        /// Bytes por linha de papel.
+        bytes: usize,
         /// A largura de impressão, centralizada no papel.
         largura: usize,
     }
@@ -885,20 +887,25 @@ mod tests {
 
         /// Com a largura de impressão do conjunto de comandos em uso.
         fn do_papel(impressora: &Impressora) -> Self {
-            let ate_guilhotina = impressora.modelo().ate_guilhotina;
-            let pontos = cupons(impressora)[0][ate_guilhotina * LARGURA..].to_vec();
+            let modelo = impressora.modelo();
+            let bytes = modelo.papel / 8;
+            let pontos = cupons(impressora)[0][modelo.ate_guilhotina * bytes..].to_vec();
             let largura = impressora.conjunto.impressao;
-            Impresso { pontos, largura }
+            Impresso {
+                pontos,
+                bytes,
+                largura,
+            }
         }
 
         fn altura(&self) -> usize {
-            self.pontos.len() / LARGURA
+            self.pontos.len() / self.bytes
         }
 
         /// Contando da borda esquerda da impressão.
         fn preto(&self, x: usize, y: usize) -> bool {
-            let x = x + (LARGURA * 8 - self.largura) / 2;
-            self.pontos[y * LARGURA + x / 8] & (0x80 >> (x % 8)) != 0
+            let x = x + (self.bytes * 8 - self.largura) / 2;
+            self.pontos[y * self.bytes + x / 8] & (0x80 >> (x % 8)) != 0
         }
 
         /// Reconhece as letras impressas a partir deste ponto. Um `?` não se parece com nenhuma.
@@ -1721,6 +1728,36 @@ mod tests {
                 assert_eq!(pdf417.preto(x * 2, y * 4 + 3), *preto);
             }
         }
+    }
+
+    #[test]
+    fn na_pos_58_cabem_32_letras_e_48_na_menor() {
+        let bytes = [
+            &b"x".repeat(33)[..],
+            b"\n\x1B!\x01",
+            &b"y".repeat(49),
+            b"\n",
+        ];
+        let impresso = Impresso::do_papel(&imprimir_na(&GENERICO_POS58, &bytes.concat()));
+        assert_eq!(impresso.linha(0), "x".repeat(32));
+        assert_eq!(impresso.linha(30), "x");
+        assert_eq!(impresso.ler(0, 60, Fonte::E), "y".repeat(48));
+        assert_eq!(impresso.ler(0, 90, Fonte::E), "y");
+    }
+
+    #[test]
+    fn sem_guilhotina_o_papel_se_destaca() {
+        // Os comandos de corte não fazem nada, e o botão destaca o cupom, sem ponto que o prenda.
+        let mut impressora = imprimir_na(&GENERICO_POS58, b"A\n\x1DVB\x00\x1Bm");
+        assert_eq!(cupons(&impressora).len(), 1);
+        executar(&mut impressora, Comando::AvancarECortar(0));
+        assert_eq!(cupons(&impressora).len(), 2);
+        let cortes = impressora.papel.trechos().iter().map(|t| &t.conteudo);
+        let mut cortes = cortes.filter(|c| matches!(c, Conteudo::Corte { .. }));
+        assert!(matches!(
+            cortes.next(),
+            Some(Conteudo::Corte { preso: false })
+        ));
     }
 
     #[test]
