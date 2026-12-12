@@ -3,9 +3,18 @@ name: Publicar
 # Ao receber uma etiqueta vX.Y.Z, testa, compila para Linux, Windows e macOS e publica um zip de
 # cada em uma versão (release) do GitHub. Rodado à mão (Actions → Publicar → Run workflow), só
 # gera os zips, que ficam nos artefatos da execução.
+#
+# No main, só compila, para guardar o cache das dependências: a etiqueta não lê o cache de outra
+# etiqueta, só o do main. Roda quando as dependências mudam e toda semana, porque o GitHub apaga o
+# cache que fica 7 dias sem uso.
 on:
   push:
     tags: ["v*"]
+    # Os caminhos só valem para o main: a etiqueta roda sempre.
+    branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/publicar.yml]
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -65,6 +74,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.plataforma }}
+          # O que a etiqueta salvasse, nenhuma outra execução leria.
+          save-if: ${{ github.ref_type != 'tag' }}
       - name: Testar no macOS
         if: runner.os == 'macOS'
         run: cargo test --locked
@@ -77,10 +88,13 @@ jobs:
           else
             cargo build --release --locked
           fi
+      # No main, os zips não servem para nada.
       - name: Empacotar
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: bash pacote/empacotar.sh ${{ matrix.plataforma }}
-      - uses: actions/upload-artifact@v7
+      - if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.plataforma }}
           path: dist/*.zip
