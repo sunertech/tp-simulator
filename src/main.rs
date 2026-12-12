@@ -211,15 +211,48 @@ fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     mudou
 }
 
-fn main() {
-    let endereco = match rune::extra_args() {
-        [] => "0.0.0.0:9100".to_string(),
-        [opcao, endereco] if opcao == "--listen" => endereco.clone(),
-        _ => {
-            eprintln!("Uso: tpsimulator [--listen ENDEREÇO:PORTA]");
-            std::process::exit(2);
-        }
+const USO: &str = "Uso: tpsimulator [--listen ENDEREÇO:PORTA] [--model MODELO]";
+
+/// O que se pede na linha de comando.
+#[derive(Debug, PartialEq)]
+struct Opcoes {
+    endereco: String,
+    /// O simulador abre nele e guarda o lugar da janela num arquivo só dele.
+    modelo: Option<&'static Modelo>,
+}
+
+fn ler_opcoes(argumentos: &[String]) -> Result<Opcoes, String> {
+    let mut opcoes = Opcoes {
+        endereco: "0.0.0.0:9100".to_string(),
+        modelo: None,
     };
+    let mut argumentos = argumentos.iter();
+    while let Some(opcao) = argumentos.next() {
+        match opcao.as_str() {
+            "--listen" => {
+                let endereco = argumentos
+                    .next()
+                    .ok_or("Falta o endereço depois de --listen.")?;
+                opcoes.endereco = endereco.clone();
+            }
+            "--model" => {
+                let nome = argumentos
+                    .next()
+                    .ok_or("Falta o modelo depois de --model.")?;
+                opcoes.modelo = Some(modelo::procurar(nome)?);
+            }
+            _ => return Err(format!("Não há a opção \"{opcao}\".")),
+        }
+    }
+    Ok(opcoes)
+}
+
+fn main() {
+    let opcoes = ler_opcoes(rune::extra_args()).unwrap_or_else(|erro| {
+        eprintln!("{erro}\n{USO}");
+        std::process::exit(2);
+    });
+    let endereco = opcoes.endereco;
     let app = App::new(AppSpec {
         min_size: Some((480.0, 320.0)),
         poll: Some(passar_o_tempo),
@@ -233,9 +266,12 @@ fn main() {
     .window_options(WindowOptions::default().borderless(true))
     .on_placement(mudou_de_lugar)
     .on_close(fechou);
-    let preferencias = preferencias::arquivo_padrao()
+    let mut preferencias = preferencias::arquivo_padrao(opcoes.modelo)
         .map(Preferencias::ler)
         .unwrap_or_default();
+    if let Some(modelo) = opcoes.modelo {
+        preferencias.modelo = modelo;
+    }
     let app = match preferencias.janela {
         Some(lugar) => app.window_placement(lugar),
         None => app,
@@ -266,5 +302,48 @@ fn explicar(endereco: &str, erro: &io::Error) -> String {
              --listen {outro}"
         ),
         _ => format!("Não foi possível abrir {endereco}: {erro}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modelo::BEMATECH_MP4200_TH;
+
+    fn ler(argumentos: &[&str]) -> Result<Opcoes, String> {
+        let argumentos: Vec<String> = argumentos.iter().map(|a| a.to_string()).collect();
+        ler_opcoes(&argumentos)
+    }
+
+    #[test]
+    fn le_o_endereco_e_o_modelo() {
+        let padrao = ler(&[]).unwrap();
+        assert_eq!(
+            (padrao.endereco.as_str(), padrao.modelo),
+            ("0.0.0.0:9100", None)
+        );
+        let opcoes = ler(&["--listen", "0.0.0.0:9101", "--model", "MP4200TH"]).unwrap();
+        assert_eq!(opcoes.endereco, "0.0.0.0:9101");
+        assert_eq!(opcoes.modelo, Some(&BEMATECH_MP4200_TH));
+        let ao_contrario = ler(&["--model", "MP-4200 TH", "--listen", "0.0.0.0:9101"]);
+        assert_eq!(ao_contrario, Ok(opcoes));
+    }
+
+    #[test]
+    fn o_que_nao_se_entende_na_linha_de_comando() {
+        assert_eq!(
+            ler(&["--listen"]).unwrap_err(),
+            "Falta o endereço depois de --listen."
+        );
+        assert_eq!(
+            ler(&["--model"]).unwrap_err(),
+            "Falta o modelo depois de --model."
+        );
+        assert!(
+            ler(&["--model", "TM-T88"])
+                .unwrap_err()
+                .starts_with("Não há o modelo")
+        );
+        assert_eq!(ler(&["9101"]).unwrap_err(), "Não há a opção \"9101\".");
     }
 }

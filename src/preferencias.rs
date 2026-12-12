@@ -119,8 +119,9 @@ fn retangulo(valor: &str) -> Option<((i32, i32), (u32, u32))> {
     Some(((x, y), (largura, altura)))
 }
 
-/// Na pasta de configurações de cada sistema.
-pub fn arquivo_padrao() -> Option<PathBuf> {
+/// Na pasta de configurações de cada sistema. Aberto com `--model`, o simulador tem um arquivo só do
+/// modelo: com vários abertos, cada um num modelo, um não abre em cima do outro.
+pub fn arquivo_padrao(modelo: Option<&Modelo>) -> Option<PathBuf> {
     let variavel = |nome| std::env::var_os(nome).map(PathBuf::from);
     let pasta = if cfg!(windows) {
         variavel("APPDATA")?.join("TPSimulator")
@@ -132,7 +133,14 @@ pub fn arquivo_padrao() -> Option<PathBuf> {
             .or_else(|| Some(variavel("HOME")?.join(".config")))?
             .join("tpsimulator")
     };
-    Some(pasta.join("preferencias.txt"))
+    Some(pasta.join(nome_do_arquivo(modelo)))
+}
+
+fn nome_do_arquivo(modelo: Option<&Modelo>) -> String {
+    match modelo {
+        Some(modelo) => format!("preferencias-{}.txt", modelo.chave),
+        None => "preferencias.txt".to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -190,6 +198,15 @@ mod tests {
         assert_eq!(preferencias.janela, Some(janela));
         // O mesmo lugar não pede para gravar de novo.
         assert!(!preferencias.mover(janela));
+    }
+
+    #[test]
+    fn com_o_modelo_na_linha_de_comando_o_arquivo_e_so_dele() {
+        assert_eq!(nome_do_arquivo(None), "preferencias.txt");
+        assert_eq!(
+            nome_do_arquivo(Some(&BEMATECH_MP4200_TH)),
+            "preferencias-bematech-mp4200-th.txt"
+        );
     }
 
     #[test]

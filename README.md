@@ -29,6 +29,16 @@ Se a porta 9100 estiver ocupada (o Flutter DevTools costuma usá-la), escolha ou
 cargo run -- --listen 127.0.0.2:9100
 ```
 
+Para abrir já num modelo, use `--model` com o nome do menu, com ou sem o fabricante, os espaços e os
+hífens (`MP4200TH` também serve):
+
+```sh
+cargo run -- --listen 0.0.0.0:9101 --model "MP-4200 TH"
+```
+
+Aberto assim, ele guarda o lugar da janela num arquivo só desse modelo. Com vários simuladores
+abertos, cada um num modelo, um não abre em cima do outro.
+
 Os botões aparecem com o mouse sobre a janela. Ela não tem moldura: arraste a barra do topo para
 movê-la.
 

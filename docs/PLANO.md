@@ -46,6 +46,10 @@ Mockup: <https://claude.ai/artifact/FCj7iQn2WGKGqpZjVtEtd6>
   mesmo modelo. Fica gravado em `preferencias.txt`, na pasta de configurações do sistema
   (`~/.config/tpsimulator` no Linux, `%APPDATA%\TPSimulator` no Windows e
   `~/Library/Application Support/TPSimulator` no macOS). O papel impresso não é guardado.
+- **Aberto com `--model`**, o simulador começa no modelo pedido, achado pelo nome sem diferença de
+  maiúsculas, acentos, espaços e hífens (`MP4200TH` é a MP-4200 TH). A janela fica gravada num
+  `preferencias-<modelo>.txt`, só dele: com vários abertos, cada um num modelo, um não abre em cima
+  do outro, e o `preferencias.txt` de quem abre sem `--model` não muda.
 
 ## Como funciona por dentro
 

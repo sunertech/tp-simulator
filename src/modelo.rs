@@ -355,6 +355,66 @@ impl Modelo {
     }
 }
 
+/// O modelo pelo nome, como se digita na linha de comando: sem diferença de maiúsculas, acentos,
+/// espaços e hífens, e o fabricante pode faltar. "MP4200TH" é a Bematech MP-4200 TH.
+pub fn procurar(pedido: &str) -> Result<&'static Modelo, String> {
+    let pedido_simples = simplificar(pedido);
+    let nomes = |modelos: &[&Modelo]| {
+        let nomes: Vec<_> = modelos.iter().map(|m| m.nome).collect();
+        nomes.join(", ")
+    };
+    let todos = || format!("Os modelos: {}.", nomes(&MODELOS));
+    if pedido_simples.is_empty() {
+        return Err(format!("Falta o nome do modelo. {}", todos()));
+    }
+    let achados: Vec<&'static Modelo> = MODELOS
+        .into_iter()
+        .filter(|m| {
+            [m.nome, m.chave]
+                .iter()
+                .any(|n| simplificar(n).contains(&pedido_simples))
+        })
+        .collect();
+    // O nome inteiro, com ou sem o fabricante, vale mais que um pedaço dele: "TM-T20" não seria
+    // a mesma que uma "TM-T20X".
+    let inteiros: Vec<&'static Modelo> = achados
+        .iter()
+        .copied()
+        .filter(|m| {
+            let sem_fabricante = m.nome.split_once(' ').map_or(m.nome, |(_, modelo)| modelo);
+            [m.nome, m.chave, sem_fabricante]
+                .iter()
+                .any(|n| simplificar(n) == pedido_simples)
+        })
+        .collect();
+    match (achados.as_slice(), inteiros.as_slice()) {
+        ([modelo], _) | (_, [modelo]) => Ok(modelo),
+        ([], _) => Err(format!("Não há o modelo \"{pedido}\". {}", todos())),
+        _ => Err(format!(
+            "\"{pedido}\" serve para mais de um modelo: {}.",
+            nomes(&achados)
+        )),
+    }
+}
+
+/// Só as letras, sem acento e minúsculas, e os números.
+fn simplificar(texto: &str) -> String {
+    texto
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            _ => c,
+        })
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +428,45 @@ mod tests {
                 assert_eq!(conjunto.impressao % 2, 0, "centralizada em pontos inteiros");
             }
         }
+    }
+
+    #[test]
+    fn acha_o_modelo_pelo_nome() {
+        for modelo in MODELOS {
+            assert_eq!(procurar(modelo.nome), Ok(modelo));
+            assert_eq!(procurar(modelo.chave), Ok(modelo));
+        }
+        for (pedido, modelo) in [
+            ("MP-4200 TH", &BEMATECH_MP4200_TH),
+            ("MP4200TH", &BEMATECH_MP4200_TH),
+            ("mp4200", &BEMATECH_MP4200_TH),
+            ("Bematech", &BEMATECH_MP4200_TH),
+            ("i9", &ELGIN_I9),
+            ("tm-t20", &EPSON_TM_T20),
+            ("CMP20", &CITIZEN_CMP20),
+            ("POS-58", &GENERICO_POS58),
+            ("generico pos80", &GENERICO_POS80),
+            ("  Genérico  POS-80 ", &GENERICO_POS80),
+        ] {
+            assert_eq!(procurar(pedido), Ok(modelo), "{pedido}");
+        }
+    }
+
+    #[test]
+    fn o_nome_que_nao_e_de_um_so_modelo() {
+        let mais_de_um = procurar("POS").unwrap_err();
+        assert!(
+            mais_de_um.contains("Genérico POS-58, Genérico POS-80"),
+            "{mais_de_um}"
+        );
+        assert!(
+            procurar("20")
+                .unwrap_err()
+                .contains("Epson TM-T20, Citizen CMP-20")
+        );
+        let nenhum = procurar("TM-T88").unwrap_err();
+        assert!(nenhum.contains("Não há o modelo \"TM-T88\""), "{nenhum}");
+        assert!(nenhum.contains("Elgin i9, Bematech MP-4200 TH"), "{nenhum}");
+        assert!(procurar(" - ").unwrap_err().starts_with("Falta o nome"));
     }
 }

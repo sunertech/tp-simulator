@@ -136,6 +136,19 @@ outro endereço, e use esse endereço no lugar de `127.0.0.1:9100`:
 Sem `--listen`, o simulador recebe de qualquer computador da rede. Com um endereço `127.x.x.x`, só
 deste computador.
 
+## Abrir num modelo
+
+Com `--model`, o simulador já abre no modelo pedido. Vale o nome do menu, com ou sem o fabricante,
+os espaços e os hífens: `"MP-4200 TH"`, `MP4200TH` e `i9` servem.
+
+- Windows: `tpsimulator.exe --listen 127.0.0.2:9101 --model "MP-4200 TH"`
+- macOS: `open -n TPSimulator.app --args --listen 127.0.0.1:9101 --model "MP-4200 TH"`
+- Linux: `./tpsimulator --listen 127.0.0.2:9101 --model "MP-4200 TH"`
+
+Aberto assim, ele guarda o lugar da janela num arquivo só do modelo, ao lado do `preferencias.txt`
+(`preferencias-bematech-mp4200-th.txt`, na MP-4200 TH). Com vários simuladores abertos, cada um num
+modelo e numa porta, um não abre em cima do outro.
+
 ## O que ele entende
 
 Os comandos ESC/POS que os sistemas de PDV usam: texto com acentos, negrito, sublinhado, tamanhos e
