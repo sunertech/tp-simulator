@@ -186,7 +186,7 @@ fn atender(
 ///
 /// Como na impressora real, vale na hora em que chega, mesmo com cupons na fila ou no meio de outro
 /// comando. É por isso que não passa pelo interpretador.
-fn estado(ultimos: &mut [u8; 2], byte: u8) -> Option<u8> {
+pub fn estado(ultimos: &mut [u8; 2], byte: u8) -> Option<u8> {
     let consulta = *ultimos == [0x10, 0x04];
     *ultimos = [ultimos[1], byte];
     match byte {

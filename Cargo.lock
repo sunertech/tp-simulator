@@ -3905,6 +3905,7 @@ version = "0.2.0"
 dependencies = [
  "qrcodegen",
  "rune",
+ "serde_json",
 ]
 
 [[package]]

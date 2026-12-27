@@ -124,14 +124,19 @@ fn imagem(s: &State, trecho: &Trecho, linhas: &[u8]) -> Pixels {
     if imagens.len() >= MAXIMO_DE_IMAGENS {
         imagens.clear();
     }
-    let rgba = linhas
+    let (largura, altura) = (trecho.largura as u32, quantas(trecho, linhas) as u32);
+    let imagem = Pixels::from_rgba(largura, altura, em_rgba(linhas));
+    imagens.insert(id, (linhas.len(), imagem.clone()));
+    imagem
+}
+
+/// Linhas de pontos, 8 por byte, nas cores do papel e da tinta.
+pub fn em_rgba(linhas: &[u8]) -> Vec<u8> {
+    linhas
         .iter()
         .flat_map(|byte| (0..8).map(move |bit| byte & (0x80 >> bit) != 0))
         .flat_map(|ponto| if ponto { COR_DA_TINTA } else { COR_DO_PAPEL })
-        .collect();
-    let imagem = Pixels::from_rgba(trecho.largura as u32, quantas(trecho, linhas) as u32, rgba);
-    imagens.insert(id, (linhas.len(), imagem.clone()));
-    imagem
+        .collect()
 }
 
 pub fn cor(hex: &str) -> Color {

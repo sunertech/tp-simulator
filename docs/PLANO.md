@@ -4,7 +4,7 @@ Simulador de impressora térmica de rede. Um programa imprime na porta 9100 como
 impressora real, e a janela mostra o cupom saindo. Feito em Rust com
 [rune](https://github.com/anomalyco/rune).
 
-Situação: as sete etapas estão prontas.
+Situação: as oito etapas estão prontas.
 
 ## A janela
 
@@ -78,6 +78,8 @@ programa ──TCP 9100──▶ servidor ──bytes──▶ interpretador ─
 | `src/papel.rs` | Guarda o papel em pontos (1 bit cada), separado em cupons pelos cortes. Cada trecho guarda a largura do papel em que saiu, 80 ou 58 mm, e cada conjunto de comandos imprime centralizado nela. |
 | `src/view.rs` | Desenha o papel e a rolagem. |
 | `src/controles.rs` | O que aparece com o mouse: barra do topo, botões e menu. E o aviso de porta ocupada. |
+| `src/mcp.rs` | A conversa com uma IA, em JSON-RPC pela entrada e pela saída padrão. Não conhece a impressora. |
+| `src/ferramentas.rs` | O que a IA pode fazer: imprimir, ver o cupom, tirar print e apertar os botões. |
 | `src/preferencias.rs` | Lembra o modelo e o lugar da janela de uma vez para a outra. |
 | `src/main.rs` | Junta tudo: liga, desliga e, a cada quadro, leva os bytes do servidor até o papel. |
 
@@ -98,6 +100,27 @@ Decisões:
   0,6 MB, e só o trecho visível vira imagem. Depois de uns 300 m, o mais antigo se perde, para um
   programa com defeito não ocupar toda a memória.
 - **Servidor com a biblioteca padrão**, sem tokio: é uma porta e uma conexão por vez.
+
+## Uso por uma IA
+
+Com `--mcp`, o programa da IA abre o simulador e conversa com ele pelo
+[MCP](https://modelcontextprotocol.io), uma mensagem JSON por linha. As ferramentas estão no
+[LEIAME dos zips](../pacote/LEIAME.md#usar-com-uma-ia).
+
+- **No próprio executável.** O rune tem um inspetor com MCP, mas só nas compilações de debug, e ele
+  só conhece cliques e elementos. O `--mcp` vai nos zips e fala de cupons e gavetas.
+- **As duas formas do protocolo.** Até a versão 2025-11-25, a conversa começa com `initialize`. Na
+  2026-07-28, cada pedido traz a versão. Há programas nas duas.
+- **Sem biblioteca de MCP.** As de Rust pedem tokio, e daqui só se usam três ou quatro mensagens.
+- **A janela abre na primeira ferramenta.** Os programas de IA abrem todos os servidores ao começar,
+  mesmo sem usá-los.
+- **O cupom é desenhado do papel, não da tela.** Sai inteiro, com um ponto por pixel, mesmo com a
+  janela minimizada. Um comprido vem em partes de até 1.500 pontos, cortadas entre as linhas de
+  texto: maior que isso, a IA o recebe encolhido e não lê as letras. O print da janela depende de ela
+  estar sendo desenhada.
+- **O que a IA imprime espera a vez**, como mais uma conexão, para não sair no meio do cupom de um
+  programa. Não passa pela rede para a IA saber quando o papel parou e receber as respostas.
+- **Na saída padrão só vai a conversa.** Os avisos e o log vão para a saída de erro.
 
 ## O que a Elgin i9 precisa entender
 
@@ -337,6 +360,11 @@ Cada uma termina com algo que dá para usar.
 7. **Genéricas e Citizen CMP-20 (pronta).** Papel de 58 mm, impressora sem guilhotina e o bip das
    genéricas.
    *Pronto quando:* um cupom de 32 colunas sai inteiro no papel de 58 mm, e o botão o destaca.
+
+8. **Uso por uma IA (pronta).** O `--mcp`, com as ferramentas para imprimir, ver o cupom e apertar os
+   botões.
+   *Pronto quando:* o executável do zip, aberto por um cliente MCP, imprime um cupom e o devolve
+   inteiro como imagem.
 
 ## Pontos em aberto
 

@@ -119,14 +119,15 @@ pub fn botoes(s: &State) -> El {
         "Avançar",
         AMARELO,
         |b| {
-            b.on_press(avancar).on_drag(|s: &mut State, gesto, tx| {
-                if tx.drag_repeat() {
-                    avancar(s, tx);
-                    tx.drag_repeat_after(ENTRE_LINHAS);
-                } else if gesto.phase == Phase::Down {
-                    tx.drag_repeat_after(ESPERA_PARA_REPETIR);
-                }
-            })
+            b.on_press(avancar_linha)
+                .on_drag(|s: &mut State, gesto, tx| {
+                    if tx.drag_repeat() {
+                        avancar_linha(s, tx);
+                        tx.drag_repeat_after(ENTRE_LINHAS);
+                    } else if gesto.phase == Phase::Down {
+                        tx.drag_repeat_after(ESPERA_PARA_REPETIR);
+                    }
+                })
         },
     );
     // Sem guilhotina, o papel se destaca na serrilha.
@@ -135,10 +136,7 @@ pub fn botoes(s: &State) -> El {
         false => "Destacar",
     };
     let cortar = so_ligada(ligada, botao("cortar"), &CORTAR, cortar, BRANCO, |b| {
-        b.on_press(|s: &mut State, tx: &mut Tx| {
-            s.impressora.receber(Comando::AvancarECortar(0));
-            tx.scroll_to_bottom(ROLAGEM);
-        })
+        b.on_press(cortar_papel)
     });
     let energia = if ligada {
         com_icone(botao("energia"), &ENERGIA, "Desligar", BRANCO)
@@ -381,8 +379,13 @@ pub fn bordas() -> [El; 8] {
     .map(|(borda, e)| e.window_resize(borda))
 }
 
-fn avancar(s: &mut State, tx: &mut Tx) {
+pub fn avancar_linha(s: &mut State, tx: &mut Tx) {
     s.impressora.receber(Comando::AvancarLinhas(1));
+    tx.scroll_to_bottom(ROLAGEM);
+}
+
+pub fn cortar_papel(s: &mut State, tx: &mut Tx) {
+    s.impressora.receber(Comando::AvancarECortar(0));
     tx.scroll_to_bottom(ROLAGEM);
 }
 

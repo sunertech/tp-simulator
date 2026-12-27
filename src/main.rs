@@ -9,9 +9,11 @@ mod codigos;
 mod controles;
 mod escbema;
 mod escpos;
+mod ferramentas;
 mod fonte;
 mod imagem;
 mod impressora;
+mod mcp;
 mod modelo;
 mod pagina;
 mod papel;
@@ -21,11 +23,14 @@ mod som;
 mod view;
 
 use std::io;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use rune::{App, AppSpec, Tx, WindowOptions, WindowPlacement};
+use rune::{App, AppHandle, AppSpec, Tx, WindowOptions, WindowPlacement};
 
 use crate::escpos::Interpretador;
+use crate::ferramentas::Ferramentas;
 use crate::impressora::{Aviso, Impressora};
 use crate::modelo::Modelo;
 use crate::preferencias::Preferencias;
@@ -37,6 +42,24 @@ const TEMPO_DO_AVISO: f64 = 4.0;
 /// Quanto a janela fica parada antes de gravar o lugar dela: arrastar não grava a cada passo.
 const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
 
+/// Quanto uma IA espera a janela abrir. Na primeira vez, preparar a placa de vídeo demora.
+const ESPERA_PARA_ABRIR: Duration = Duration::from_secs(30);
+
+/// O que uma IA mandou imprimir. Espera a vez como mais uma conexão, para não sair no meio do cupom
+/// de um programa.
+pub struct Trabalho {
+    bytes: Vec<u8>,
+    pub fase: Fase,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fase {
+    Esperando,
+    Imprimindo,
+    /// Com o que a impressora respondeu às consultas.
+    Pronto(Vec<u8>),
+}
+
 pub struct State {
     interpretador: Interpretador,
     pub impressora: Impressora,
@@ -46,6 +69,9 @@ pub struct State {
     abrir_porta: Box<dyn Fn() -> Result<Servidor, String>>,
     /// Existe enquanto a impressora está ligada.
     pub servidor: Option<Servidor>,
+    /// Se um programa, ou a IA, começou a imprimir e ainda não terminou a conexão.
+    pub em_conexao: bool,
+    pub trabalho: Option<Trabalho>,
     /// Por que a impressora não ligou.
     pub aviso: Option<String>,
     pub menu_aberto: bool,
@@ -53,6 +79,8 @@ pub struct State {
     pub gavetas: [bool; 2],
     /// Até quando a janela mostra que a impressora bipou.
     pub bip: Option<f64>,
+    /// Quantas vezes a impressora recebeu o comando do bip.
+    pub bips: usize,
     som: Som,
     pub preferencias: Preferencias,
     /// Quando gravar as preferências que mudaram.
@@ -72,10 +100,13 @@ impl State {
             imagens: view::Imagens::default(),
             abrir_porta: Box::new(abrir_porta),
             servidor: None,
+            em_conexao: false,
+            trabalho: None,
             aviso: None,
             menu_aberto: false,
             gavetas: [false; 2],
             bip: None,
+            bips: 0,
             som,
             preferencias,
             gravar_em: None,
@@ -85,7 +116,8 @@ impl State {
     pub fn ligar(&mut self) {
         match (self.abrir_porta)() {
             Ok(servidor) => {
-                println!("Imprima em {}", servidor.endereco());
+                // Na saída de erro: com --mcp, na saída padrão só vai a conversa com a IA.
+                eprintln!("Imprima em {}", servidor.endereco());
                 self.servidor = Some(servidor);
                 self.aviso = None;
             }
@@ -98,6 +130,8 @@ impl State {
 
     pub fn desligar(&mut self) {
         self.servidor = None;
+        self.em_conexao = false;
+        self.trabalho = None;
         self.interpretador.desligar();
         self.impressora.desligar();
     }
@@ -106,6 +140,7 @@ impl State {
     pub fn trocar_modelo(&mut self, modelo: &'static Modelo) {
         self.interpretador = Interpretador::novo(modelo);
         self.impressora.trocar_modelo(modelo);
+        self.trabalho = None;
         self.preferencias.modelo = modelo;
         self.gravar_em = Some(Instant::now());
     }
@@ -117,7 +152,44 @@ impl State {
         }
     }
 
+    /// Imprime assim que nenhum programa estiver com a conexão.
+    pub fn imprimir(&mut self, bytes: Vec<u8>) {
+        self.trabalho = Some(Trabalho {
+            bytes,
+            fase: Fase::Esperando,
+        });
+    }
+
+    /// O próximo pedaço a imprimir, com o anterior já impresso.
+    fn proximo(&mut self) -> Option<Evento> {
+        let servidor = self.servidor.as_ref()?;
+        match &mut self.trabalho {
+            Some(trabalho) if trabalho.fase == Fase::Imprimindo => {
+                let mut ultimos = [0; 2];
+                let consultas = trabalho.bytes.iter();
+                let mut respostas: Vec<u8> = consultas
+                    .filter_map(|b| servidor::estado(&mut ultimos, *b))
+                    .collect();
+                respostas.extend(self.impressora.respostas());
+                trabalho.fase = Fase::Pronto(respostas);
+                Some(Evento::Fim)
+            }
+            Some(trabalho) if trabalho.fase == Fase::Esperando => {
+                let evento = servidor.receber();
+                if evento.is_some() || self.em_conexao {
+                    return evento;
+                }
+                // Respostas a quem já se desconectou.
+                self.impressora.respostas();
+                trabalho.fase = Fase::Imprimindo;
+                Some(Evento::Dados(trabalho.bytes.clone()))
+            }
+            _ => servidor.receber(),
+        }
+    }
+
     fn receber(&mut self, evento: Evento) {
+        self.em_conexao = matches!(evento, Evento::Dados(_));
         match evento {
             Evento::Dados(bytes) => {
                 for comando in self.interpretador.receber(&bytes) {
@@ -144,7 +216,7 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
             break;
         }
         // Só busca mais depois de imprimir o que já tem.
-        match s.servidor.as_ref().and_then(Servidor::receber) {
+        match s.proximo() {
             Some(evento) => s.receber(evento),
             None => {
                 s.andou_ate = None;
@@ -152,11 +224,14 @@ fn passar_o_tempo(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
             }
         }
     }
-    let respostas = s.impressora.respostas();
-    if !respostas.is_empty()
-        && let Some(servidor) = &s.servidor
-    {
-        servidor.responder(&respostas);
+    // As respostas à IA ficam na impressora até o trabalho dela terminar.
+    if !matches!(&s.trabalho, Some(t) if t.fase == Fase::Imprimindo) {
+        let respostas = s.impressora.respostas();
+        if !respostas.is_empty()
+            && let Some(servidor) = &s.servidor
+        {
+            servidor.responder(&respostas);
+        }
     }
     if let Some(quando) = s.gravar_em {
         match quando.checked_duration_since(Instant::now()) {
@@ -192,6 +267,7 @@ fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
             Aviso::Gaveta(n) => s.gavetas[usize::from(n - 1)] = true,
             Aviso::Bip(bip) => {
                 s.som.tocar(bip);
+                s.bips += 1;
                 s.bip = Some(agora + TEMPO_DO_AVISO);
             }
         }
@@ -208,7 +284,7 @@ fn mostrar_avisos(s: &mut State, agora: f64, tx: &mut Tx) -> bool {
     mudou
 }
 
-const USO: &str = "Uso: tpsimulator [--listen ENDEREÇO:PORTA] [--model MODELO]";
+const USO: &str = "Uso: tpsimulator [--listen ENDEREÇO:PORTA] [--model MODELO] [--mcp]";
 
 /// O que se pede na linha de comando.
 #[derive(Debug, PartialEq)]
@@ -216,12 +292,15 @@ struct Opcoes {
     endereco: String,
     /// O simulador abre nele e guarda o lugar da janela num arquivo só dele.
     modelo: Option<&'static Modelo>,
+    /// Conversa com uma IA pela entrada e pela saída padrão.
+    mcp: bool,
 }
 
 fn ler_opcoes(argumentos: &[String]) -> Result<Opcoes, String> {
     let mut opcoes = Opcoes {
         endereco: "0.0.0.0:9100".to_string(),
         modelo: None,
+        mcp: false,
     };
     let mut argumentos = argumentos.iter();
     while let Some(opcao) = argumentos.next() {
@@ -238,6 +317,7 @@ fn ler_opcoes(argumentos: &[String]) -> Result<Opcoes, String> {
                     .ok_or("Falta o modelo depois de --model.")?;
                 opcoes.modelo = Some(modelo::procurar(nome)?);
             }
+            "--mcp" => opcoes.mcp = true,
             _ => return Err(format!("Não há a opção \"{opcao}\".")),
         }
     }
@@ -263,7 +343,7 @@ fn main() {
     .window_options(WindowOptions::default().borderless(true))
     .on_placement(mudou_de_lugar)
     .on_close(fechou);
-    let mut preferencias = preferencias::arquivo_padrao(opcoes.modelo)
+    let mut preferencias = preferencias::arquivo_padrao(opcoes.modelo, opcoes.mcp)
         .map(Preferencias::ler)
         .unwrap_or_default();
     if let Some(modelo) = opcoes.modelo {
@@ -274,6 +354,10 @@ fn main() {
         None => app,
     };
     let (impressora, janela) = (app.handle(), app.handle());
+    let (avisar, pronta) = mpsc::channel();
+    if opcoes.mcp && !esperar_a_ia(app.handle(), pronta) {
+        return;
+    }
     app.init(move || {
         let abrir_porta = move || {
             let impressora = impressora.clone();
@@ -282,8 +366,57 @@ fn main() {
         };
         State::novo(abrir_porta, preferencias, Som::novo())
     })
-    .on_ready(move |_| janela.update(|s, _| s.ligar()))
+    .on_ready(move |_| {
+        let avisar = avisar.clone();
+        janela.update(move |s, _| {
+            s.ligar();
+            avisar.send(()).ok();
+        })
+    })
     .run();
+}
+
+/// Conversa com a IA em outra thread e espera ela usar a primeira ferramenta: o programa dela abre o
+/// simulador junto com ele, e a janela só deve aparecer quando for preciso. Devolve se é para abrir
+/// a janela, que avisa em `pronta`.
+fn esperar_a_ia(janela: AppHandle<State>, pronta: Receiver<()>) -> bool {
+    let (abrir, pedido) = mpsc::channel();
+    let conversa = thread::Builder::new()
+        .name("mcp".into())
+        .spawn(move || conversar(&janela, &abrir, &pronta));
+    if let Err(erro) = conversa {
+        eprintln!("Não foi possível conversar com a IA: {erro}");
+        return false;
+    }
+    pedido.recv().is_ok()
+}
+
+/// Atende a IA até ela terminar a conversa, e então fecha a janela.
+fn conversar(janela: &AppHandle<State>, abrir: &Sender<()>, pronta: &Receiver<()>) {
+    let da_ia = janela.clone();
+    let ferramentas = Ferramentas::novas(move |tarefa| da_ia.update_if(tarefa));
+    let (mut pedida, mut aberta) = (false, false);
+    let conversa = mcp::atender(
+        io::stdin().lock(),
+        io::stdout(),
+        &ferramentas::catalogo(),
+        |nome, argumentos| {
+            if !pedida {
+                pedida = abrir.send(()).is_ok();
+            }
+            aberta = aberta || pronta.recv_timeout(ESPERA_PARA_ABRIR).is_ok();
+            if !aberta {
+                return Err("A janela do simulador ainda não abriu. Tente de novo.".into());
+            }
+            ferramentas.usar(nome, argumentos)
+        },
+    );
+    if let Err(erro) = conversa {
+        eprintln!("A conversa com a IA foi interrompida: {erro}");
+    }
+    if pedida {
+        janela.close();
+    }
 }
 
 fn explicar(endereco: &str, erro: &io::Error) -> String {
@@ -316,9 +449,10 @@ mod tests {
     fn le_o_endereco_e_o_modelo() {
         let padrao = ler(&[]).unwrap();
         assert_eq!(
-            (padrao.endereco.as_str(), padrao.modelo),
-            ("0.0.0.0:9100", None)
+            (padrao.endereco.as_str(), padrao.modelo, padrao.mcp),
+            ("0.0.0.0:9100", None, false)
         );
+        assert!(ler(&["--mcp"]).unwrap().mcp);
         let opcoes = ler(&["--listen", "0.0.0.0:9101", "--model", "MP4200TH"]).unwrap();
         assert_eq!(opcoes.endereco, "0.0.0.0:9101");
         assert_eq!(opcoes.modelo, Some(&BEMATECH_MP4200_TH));

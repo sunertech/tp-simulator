@@ -63,6 +63,20 @@ sudo lpadmin -p Simulador -E -v socket://127.0.0.1:9100 -m elgin/i9.ppd
 lp -d Simulador arquivo.txt
 ```
 
+## Usar com uma IA
+
+Com `--mcp`, o simulador conversa com uma IA pelo [MCP](https://modelcontextprotocol.io): ela
+imprime, vê o cupom, tira print da janela e aperta os botões. No Claude Code, com o executável de um
+dos zips ou o de `cargo build --release`:
+
+```sh
+claude mcp add tpsimulator -- /caminho/do/tpsimulator --mcp --listen 127.0.0.1:9100
+```
+
+É o programa da IA que abre o simulador. A janela aparece quando ela usa a primeira ferramenta e
+fecha com a conversa. As ferramentas e os outros programas estão no
+[LEIAME dos zips](pacote/LEIAME.md#usar-com-uma-ia).
+
 ## Testar
 
 ```sh

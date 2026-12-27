@@ -149,6 +149,52 @@ Aberto assim, ele guarda o lugar da janela num arquivo só do modelo, ao lado do
 (`preferencias-bematech-mp4200-th.txt`, na MP-4200 TH). Com vários simuladores abertos, cada um num
 modelo e numa porta, um não abre em cima do outro.
 
+## Usar com uma IA
+
+Uma IA que aceita servidores MCP, como o Claude, pode usar o simulador sozinha: imprimir, ver o
+cupom, tirar print da janela e apertar os botões. Serve para ela testar a impressão do seu sistema.
+Quem abre o simulador é o programa da IA, com a opção `--mcp`. A janela só aparece quando a IA usa a
+primeira ferramenta, e fecha com a conversa.
+
+**Claude Code.** No terminal, com o caminho completo do executável no lugar de `EXECUTAVEL`:
+
+    claude mcp add tpsimulator -- EXECUTAVEL --mcp --listen 127.0.0.1:9100
+
+- Windows: `C:\caminho\tpsimulator.exe`
+- macOS: `/caminho/TPSimulator.app/Contents/MacOS/tpsimulator`
+- Linux: `/caminho/tpsimulator`
+
+**Claude Desktop e outros programas.** No arquivo de configuração deles (no Claude Desktop,
+**Configurações > Desenvolvedor > Editar configuração**):
+
+    {
+      "mcpServers": {
+        "tpsimulator": {
+          "command": "C:\\caminho\\tpsimulator.exe",
+          "args": ["--mcp", "--listen", "127.0.0.1:9100"]
+        }
+      }
+    }
+
+No Windows e no macOS, abra o simulador uma vez à mão antes, para passar pelos avisos da primeira
+vez.
+
+As ferramentas:
+
+- `imprimir`: um texto, bytes em hexadecimal ou um arquivo, como os da pasta `exemplos`;
+- `ver_cupom`: o cupom inteiro, mesmo que não caiba na janela, e os anteriores;
+- `tirar_print`: a janela como está na tela. Não funciona com ela minimizada;
+- `avancar`, `cortar`, `ligar`, `desligar`, `trocar_modelo` e `fechar_gaveta`;
+- `estado`: o modelo, o endereço, as gavetas abertas e quantas vezes a impressora bipou.
+
+O `ver_cupom` e o `tirar_print` também gravam um PNG, se você pedir à IA um arquivo.
+
+O seu sistema imprime no mesmo endereço, e a IA vê o que ele imprimiu. Só um simulador pode usar
+cada porta: se já houver um aberto na 9100, feche-o ou use outro endereço no `--listen`. Com
+`--listen 127.0.0.1:0`, cada conversa pega uma porta livre, que muda ao desligar e ligar a impressora.
+O `--model` também vale. O modelo e o lugar da janela ficam em arquivos só da IA
+(`preferencias-mcp.txt`), sem mudar os seus.
+
 ## O que ele entende
 
 Os comandos ESC/POS que os sistemas de PDV usam: texto com acentos, negrito, sublinhado, tamanhos e

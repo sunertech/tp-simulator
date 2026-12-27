@@ -28,12 +28,29 @@ pub struct Trecho {
     pub conteudo: Conteudo,
 }
 
+impl Trecho {
+    fn linhas(&self) -> &[u8] {
+        match &self.conteudo {
+            Conteudo::Linhas(linhas) => linhas,
+            Conteudo::Corte { .. } => &[],
+        }
+    }
+}
+
 pub enum Conteudo {
     /// Linhas de pontos, uma depois da outra, 8 pontos por byte.
     Linhas(Vec<u8>),
     /// Com `preso`, foi um corte parcial: um ponto segura os dois cupons. Sem ele, o papel foi
     /// destacado, ou é outro rolo.
     Corte { preso: bool },
+}
+
+/// Um cupom inteiro.
+pub struct Cupom {
+    /// Em pontos.
+    pub largura: usize,
+    /// Como em [`Conteudo::Linhas`].
+    pub linhas: Vec<u8>,
 }
 
 impl Papel {
@@ -51,6 +68,29 @@ impl Papel {
 
     pub fn trechos(&self) -> &[Trecho] {
         &self.trechos
+    }
+
+    /// O último cupom com algo impresso ou, com `anteriores`, um de antes dele. Conta também o que
+    /// ainda não foi cortado.
+    pub fn cupom(&self, anteriores: usize) -> Option<Cupom> {
+        let trechos = self.impressos().nth(anteriores)?;
+        Some(Cupom {
+            // Papel de outra largura começa sempre depois de um corte.
+            largura: trechos.first()?.largura,
+            linhas: trechos.iter().flat_map(Trecho::linhas).copied().collect(),
+        })
+    }
+
+    /// Quantos cupons têm algo impresso.
+    pub fn cupons(&self) -> usize {
+        self.impressos().count()
+    }
+
+    /// Os cupons com algo impresso, do mais novo ao mais antigo.
+    fn impressos(&self) -> impl Iterator<Item = &[Trecho]> {
+        self.trechos
+            .rsplit(|t| matches!(t.conteudo, Conteudo::Corte { .. }))
+            .filter(|cupom| cupom.iter().flat_map(Trecho::linhas).any(|b| *b != 0))
     }
 
     fn bytes_por_linha(&self) -> usize {
@@ -197,5 +237,39 @@ impl Papel {
             tiradas = parte;
         }
         tiradas
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modelo::ELGIN_I9;
+
+    #[test]
+    fn acha_os_cupons_impressos_do_mais_novo_ao_mais_antigo() {
+        let mut papel = Papel::novo(&ELGIN_I9);
+        assert_eq!(papel.cupons(), 0);
+        assert!(papel.cupom(0).is_none(), "só tem papel em branco");
+        for x in [0, 8] {
+            papel.imprimir([x].into_iter());
+            // Mais que um trecho.
+            papel.avancar(LINHAS_POR_TRECHO * 2 + ELGIN_I9.ate_guilhotina);
+            papel.cortar();
+        }
+        papel.andar(usize::MAX);
+        assert_eq!(papel.cupons(), 2, "o papel depois do corte está em branco");
+        let coluna = |anteriores| {
+            let cupom = papel.cupom(anteriores).unwrap();
+            assert_eq!(cupom.largura, ELGIN_I9.papel);
+            assert_eq!(cupom.linhas.len() % (cupom.largura / 8), 0);
+            assert!(cupom.linhas.len() / (cupom.largura / 8) > LINHAS_POR_TRECHO * 2);
+            cupom.linhas.iter().position(|b| *b != 0).unwrap() % (cupom.largura / 8)
+        };
+        assert_eq!((coluna(0), coluna(1)), (1, 0));
+        assert!(papel.cupom(2).is_none());
+        // O que ainda não foi cortado também conta.
+        papel.imprimir([16].into_iter());
+        papel.andar(usize::MAX);
+        assert_eq!(papel.cupons(), 3);
     }
 }

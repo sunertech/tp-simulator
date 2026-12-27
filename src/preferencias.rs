@@ -120,8 +120,9 @@ fn retangulo(valor: &str) -> Option<((i32, i32), (u32, u32))> {
 }
 
 /// Na pasta de configurações de cada sistema. Aberto com `--model`, o simulador tem um arquivo só do
-/// modelo: com vários abertos, cada um num modelo, um não abre em cima do outro.
-pub fn arquivo_padrao(modelo: Option<&Modelo>) -> Option<PathBuf> {
+/// modelo: com vários abertos, cada um num modelo, um não abre em cima do outro. Aberto por uma IA,
+/// também tem o seu: os modelos que ela escolhe não mudam o de quem abre o simulador à mão.
+pub fn arquivo_padrao(modelo: Option<&Modelo>, ia: bool) -> Option<PathBuf> {
     let variavel = |nome| std::env::var_os(nome).map(PathBuf::from);
     let pasta = if cfg!(windows) {
         variavel("APPDATA")?.join("TPSimulator")
@@ -133,13 +134,14 @@ pub fn arquivo_padrao(modelo: Option<&Modelo>) -> Option<PathBuf> {
             .or_else(|| Some(variavel("HOME")?.join(".config")))?
             .join("tpsimulator")
     };
-    Some(pasta.join(nome_do_arquivo(modelo)))
+    Some(pasta.join(nome_do_arquivo(modelo, ia)))
 }
 
-fn nome_do_arquivo(modelo: Option<&Modelo>) -> String {
+fn nome_do_arquivo(modelo: Option<&Modelo>, ia: bool) -> String {
+    let ia = if ia { "-mcp" } else { "" };
     match modelo {
-        Some(modelo) => format!("preferencias-{}.txt", modelo.chave),
-        None => "preferencias.txt".to_string(),
+        Some(modelo) => format!("preferencias{ia}-{}.txt", modelo.chave),
+        None => format!("preferencias{ia}.txt"),
     }
 }
 
@@ -202,11 +204,15 @@ mod tests {
 
     #[test]
     fn com_o_modelo_na_linha_de_comando_o_arquivo_e_so_dele() {
-        assert_eq!(nome_do_arquivo(None), "preferencias.txt");
-        assert_eq!(
-            nome_do_arquivo(Some(&BEMATECH_MP4200_TH)),
-            "preferencias-bematech-mp4200-th.txt"
-        );
+        let bematech = Some(&BEMATECH_MP4200_TH);
+        for (modelo, ia, nome) in [
+            (None, false, "preferencias.txt"),
+            (bematech, false, "preferencias-bematech-mp4200-th.txt"),
+            (None, true, "preferencias-mcp.txt"),
+            (bematech, true, "preferencias-mcp-bematech-mp4200-th.txt"),
+        ] {
+            assert_eq!(nome_do_arquivo(modelo, ia), nome);
+        }
     }
 
     #[test]

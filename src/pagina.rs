@@ -64,6 +64,15 @@ pub fn letra(pagina: &str, byte: u8) -> char {
     }
 }
 
+/// O byte que imprime a letra, ou nenhum, se a página não a tem.
+pub fn byte(pagina: &str, letra: char) -> Option<u8> {
+    if letra.is_ascii() {
+        return u8::try_from(letra).ok();
+    }
+    let posicao = pagina.chars().position(|l| l == letra)?;
+    u8::try_from(0x80 + posicao).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +87,10 @@ mod tests {
         assert_eq!(texto(PC860, b"a\x87\x84o"), "ação");
         assert_eq!(texto(WPC1252, b"\x80 a\xE7\xE3o"), "€ ação");
         assert_eq!(texto(PC866, b"\x8F\xE0\xA8\xA2\xA5\xE2"), "Привет");
+        assert_eq!(byte(PC858, 'ç'), Some(0x87));
+        assert_eq!(byte(PC858, '€'), Some(0xD5));
+        assert_eq!(byte(PC858, '\n'), Some(b'\n'));
+        assert_eq!(byte(PC858, 'я'), None);
     }
 
     #[test]
