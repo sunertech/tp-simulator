@@ -3,12 +3,33 @@
 [![CI](https://github.com/sunertech/tp-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/sunertech/tp-simulator/actions/workflows/ci.yml)
 
 Simulador de impressora térmica de rede: recebe impressões na porta 9100 e mostra o cupom na tela.
+Serve para testar um sistema de PDV sem impressora e sem gastar papel.
 
-Simula seis impressoras: Elgin i9, Epson TM-T20, Bematech MP-4200 TH (nos dois conjuntos de
-comandos dela, ESC/Bema e ESC/POS), Citizen CMP-20 e as genéricas POS-58 e POS-80. A CMP-20 e a
-POS-58 usam papel de 58 mm. Imprime o que vem pelo driver e o que um sistema de PDV envia direto (texto, códigos de
-barras, QR Code, imagens), e tem botões para avançar e cortar o papel e para desligar a impressora.
-O modelo se escolhe no menu do topo. Os detalhes estão no [plano](docs/PLANO.md).
+<p align="center">
+  <img src="docs/imagens/elgin-i9.jpg" width="380" alt="Uma impressora térmica Elgin i9 num balcão">
+  <img src="docs/imagens/impressao.webp" width="380" alt="O simulador imprime um cupom com QR Code, corta o papel e abre a gaveta. Depois passa para a POS-58 e imprime em papel de 58 mm">
+</p>
+<p align="center">
+  <sub>Uma Elgin i9 e o simulador no lugar dela, em tempo real. Foto de
+  <a href="https://commons.wikimedia.org/wiki/File:Impressora_t%C3%A9rmica_Elgin.jpg">Guigag1</a>,
+  <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.pt-br">CC BY-SA 4.0</a>, recortada.</sub>
+</p>
+
+- **Imprime como a de verdade:** texto com acentos, códigos de barras, QR Code, imagens e logos,
+  numa velocidade próxima à do modelo. Os códigos podem ser lidos da tela com o celular.
+- **Recebe de qualquer sistema**, direto pela rede ou pelo driver da impressora.
+- **Corta, bipa e abre a gaveta** quando o sistema manda. Desligada, recusa a conexão.
+- **Deixa uma IA testar por você:** ela imprime, vê o cupom e aperta os botões, [pelo MCP](#usar-com-uma-ia).
+- **Um executável só**, para Linux, Windows e macOS.
+
+## Impressoras
+
+O mesmo cupom em cada um dos seis modelos, que se escolhem no menu do topo:
+
+![O mesmo cupom impresso na Elgin i9, na Bematech MP-4200 TH, na Epson TM-T20, na Citizen CMP-20 e nas genéricas POS-58 e POS-80](docs/imagens/modelos.png)
+
+Todas entendem ESC/POS, e a MP-4200 TH também o ESC/Bema, com 50 colunas. O que cada uma aceita está
+no [plano](docs/PLANO.md).
 
 ## Baixar
 
